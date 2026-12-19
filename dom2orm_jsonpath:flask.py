@@ -1,45 +1,19 @@
 from __future__ import annotations
 
-import datetime
 import json
-import os
-import platform
-import shutil
-import sys
-from collections.abc import MutableMapping
-from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
-
-from flask import Flask, abort, jsonify, make_response, render_template_string, request, send_from_directory
-from sqlalchemy import Column, DateTime, Integer, String, Text, create_engine
-from sqlalchemy.orm import declarative_base, sessionmaker
 
 try:
     import nbformat
     from nbconvert import HTMLExporter, MarkdownExporter, PythonExporter
-except ImportError:  # Fallback für Umgebungen ohne nbformat/nbconvert
+except ImportError:
     nbformat = None  # type: ignore[assignment]
     HTMLExporter = None  # type: ignore[assignment]
     MarkdownExporter = None  # type: ignore[assignment]
     PythonExporter = None  # type: ignore[assignment]
 
 
-BASE_DIR = Path(__file__).resolve().parent
-DB_PATH = os.environ.get("DOM2ORM_DB_PATH", str(BASE_DIR / "dom2orm_notebooks.db"))
-EMU_LIB_PATH = Path(os.environ.get("EMU_CORE_SO", "/content/emu_lcc_cffi/libemu_core.so"))
-ALLOWED_ORIGINS = {
-    origin.strip()
-    for origin in os.environ.get(
-        "ALLOWED_ORIGINS",
-        "https://v1rtu4lyz1um.com,https://m4tth4ck333.github.io",
-    ).split(",")
-    if origin.strip()
-}
-Base = declarative_base()
-
-
-# --- 1. NotebookDom & Registry ---
 class _FallbackCell:
     def __init__(self, cell_type: str, source: str, metadata: dict[str, Any] | None = None) -> None:
         self.cell_type = cell_type
@@ -55,8 +29,6 @@ class _FallbackNotebook:
 
 
 class NotebookDom:
-    """DOM-Hülle um ein Notebook mit JSONPath-Abfrage und Export-Hooks."""
-
     def __init__(self, dom_id: str, nb: Any = None, nb_path: Path | None = None) -> None:
         self.dom_id = dom_id
         self.nb_path = nb_path
@@ -104,45 +76,22 @@ class NotebookDom:
             self.exporters["nbconvert_py"] = lambda n: PythonExporter().from_notebook_node(n)[0]
 
     def add_code_cell(self, source: str, metadata: dict[str, Any] | None = None) -> int:
-        if nbformat is not None:
-            cell = nbformat.v4.new_code_cell(source=source, metadata=metadata or {})
-        else:
-            cell = _FallbackCell("code", source, metadata=metadata)
+        cell = (
+            nbformat.v4.new_code_cell(source=source, metadata=metadata or {})
+            if nbformat is not None
+            else _FallbackCell("code", source, metadata=metadata)
+        )
         self.nb.cells.append(cell)
         return len(self.nb.cells) - 1
 
     def add_markdown_cell(self, source: str, metadata: dict[str, Any] | None = None) -> int:
-        if nbformat is not None:
-            cell = nbformat.v4.new_markdown_cell(source=source, metadata=metadata or {})
-        else:
-            cell = _FallbackCell("markdown", source, metadata=metadata)
+        cell = (
+            nbformat.v4.new_markdown_cell(source=source, metadata=metadata or {})
+            if nbformat is not None
+            else _FallbackCell("markdown", source, metadata=metadata)
+        )
         self.nb.cells.append(cell)
         return len(self.nb.cells) - 1
-
-    def update_cell(
-        self,
-        idx: int,
-        source: str | None = None,
-        cell_type: str | None = None,
-        metadata: dict[str, Any] | None = None,
-    ) -> dict[str, Any]:
-        if idx < 0 or idx >= len(self.nb.cells):
-            raise IndexError(f"Zellindex {idx} liegt außerhalb des Bereichs.")
-        cell = self.nb.cells[idx]
-        if source is not None:
-            cell.source = source
-        if cell_type is not None:
-            cell.cell_type = cell_type
-        if metadata is not None:
-            existing = dict(getattr(cell, "metadata", {}) or {})
-            existing.update(metadata)
-            cell.metadata = existing
-        return {
-            "index": idx,
-            "cell_type": getattr(cell, "cell_type", "code"),
-            "source": getattr(cell, "source", ""),
-            "metadata": dict(getattr(cell, "metadata", {}) or {}),
-        }
 
     def to_tree(self) -> dict[str, Any]:
         return {
@@ -174,9 +123,11 @@ class NotebookDom:
                 for i, c in enumerate(self.nb.cells)
             ],
         }
-        if path_expr == "$":
+        expr = (path_expr or "$").strip()
+        if expr == "$":
             return payload
-        clean = path_expr[2:] if path_expr.startswith("$.") else path_expr[1:]
+
+        clean = expr[2:] if expr.startswith("$.") else expr.lstrip("$")
         curr: Any = payload
         for part in clean.split("."):
             if not part:
@@ -187,3 +138,28 @@ class NotebookDom:
                 elif isinstance(curr, list):
                     curr = list(curr)
                 else:
+                    return default
+            elif isinstance(curr, dict) and part in curr:
+                curr = curr[part]
+            elif isinstance(curr, list) and part.isdigit():
+                idx = int(part)
+                if 0 <= idx < len(curr):
+                    curr = curr[idx]
+                else:
+                    return default
+            else:
+                return default
+        return curr
+
+
+class NotebookRegistry:
+    def __init__(self) -> None:
+        self._items: dict[str, NotebookDom] = {}
+
+    def get_or_create(self, dom_id: str, nb_path: Path | None = None) -> NotebookDom:
+        if dom_id not in self._items:
+            self._items[dom_id] = NotebookDom(dom_id=dom_id, nb_path=nb_path)
+        return self._items[dom_id]
+
+    def list_ids(self) -> list[str]:
+        return sorted(self._items.keys())
