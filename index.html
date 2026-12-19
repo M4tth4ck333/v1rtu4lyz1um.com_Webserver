@@ -3,2493 +3,599 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>v1rtu4lyz1um.com · MetaKernel 2.0 Colab Studio</title>
+  <title>v1rtu4lyz1um.com · MetaKernel 2.0 ReactPy HTML5 Studio</title>
   <script src="https://cdn.tailwindcss.com"></script>
-  <style>
-    /* =====================================================================
-       Design-System: Bright Glowing Marine Blue auf dunklen Monospace-Flächen
-       ===================================================================== */
-    :root {
-      --bg-canvas: #181322;
-      --bg-surface: #221a30;
-      --bg-elevated: #2a203b;
-      --bg-terminal: #130e1c;
-      --border-subtle: #3c2d54;
-      --border-strong: #533e75;
+  <script type="module">
+    import { createElement, useEffect, useMemo, useRef, useState } from "https://esm.sh/react@18.3.1";
+    import { createRoot } from "https://esm.sh/react-dom@18.3.1/client";
+    import htm from "https://esm.sh/htm@3.1.1";
 
-      /* Helles, leuchtendes Marineblau (Bright Glowing Marine Blue) */
-      --marine-core: #38bdf8;
-      --marine-bright: #67e8f9;
-      --marine-soft: #7dd3fc;
-      --marine-deep: #0284c7;
-      --marine-glow: 0 0 14px rgba(56, 189, 248, 0.42), 0 0 28px rgba(103, 232, 249, 0.18);
-      --marine-box-glow: 0 0 0 1px rgba(103, 232, 249, 0.35), 0 0 18px rgba(56, 189, 248, 0.2);
+    const html = htm.bind(createElement);
 
-      /* Semantische Akzente im harmonischen Spektrum */
-      --accent-mint: #67e8f9;
-      --accent-amber: #ffd166;
-      --accent-coral: #fb7185;
-      --text-primary: #e0f2fe;
-      --text-muted: #9ec5e5;
-      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+    const STORAGE_KEY = "v1rtu4lyz1um_metakernel_reactpy_v1";
+    const SUPPORTED_KERNELS = ["metakernel", "python3", "c/mcc", "qiskit-sim", "jsonpath"];
+
+    const MAGIC_TEMPLATES = {
+      metakernel: {
+        kernel: "metakernel",
+        source: "%metakernel status\ncluster_nodes = 256\nprint('MetaKernel aktiv')"
+      },
+      c: {
+        kernel: "c/mcc",
+        source: "%%c\n#include <stdint.h>\nint main(void) {\n  uint32_t marine_clk_mhz = 144;\n  return (int)(marine_clk_mhz + 8);\n}"
+      },
+      qiskit: {
+        kernel: "qiskit-sim",
+        source: "%%qiskit shots=2048\nqc = QuantumCircuit(2)\nqc.h(0)\nqc.cx(0, 1)\nqc.measure_all()"
+      },
+      jsonpath: {
+        kernel: "jsonpath",
+        source: "%%jsonpath\n$.nodes.*"
+      },
+      pyboy: {
+        kernel: "metakernel",
+        source: "%pyboy tick 12"
+      },
+      ipv8: {
+        kernel: "metakernel",
+        source: "%ipv8 peers"
+      }
+    };
+
+    const WORKSPACE_DATA = {
+      nodes: {
+        "node-01": { role: "head-metakernel", arch: "riscv64", status: "online", load: 0.24 },
+        "node-02": { role: "compute-blade", arch: "riscv32", status: "online", load: 0.61 },
+        "node-03": { role: "qiskit-simulator", arch: "x86_64", status: "online", load: 0.38 },
+        "node-04": { role: "storage-sdhc", arch: "arm64", status: "standby", load: 0.05 }
+      },
+      files: ["/files/notebook.ipynb", "/files/metakernel_config.json", "/files/sdhc_pool.img"],
+      notebooks: ["v1rtu4lyz1um_metakernel_2_0.ipynb", "riscv_cluster_bench.ipynb"]
+    };
+
+    const defaultCells = () => [
+      {
+        id: "cell-intro-md",
+        type: "markdown",
+        editing: false,
+        kernel: "inherit",
+        executionCount: null,
+        source: "# v1rtu4lyz1um.com · MetaKernel 2.0 ReactPy Studio\n- **Ausführen:** `Shift + Enter` oder `▶ Run`\n- **Bridges:** `%pyboy tick 12`, `%ipv8 peers`, `/api/bridges/status`",
+        output: null
+      },
+      {
+        id: "cell-jsonpath",
+        type: "code",
+        editing: true,
+        kernel: "jsonpath",
+        executionCount: null,
+        source: "%%jsonpath\n$.nodes.*",
+        output: null
+      },
+      {
+        id: "cell-qiskit",
+        type: "code",
+        editing: true,
+        kernel: "qiskit-sim",
+        executionCount: null,
+        source: "%%qiskit shots=1024\nqc = QuantumCircuit(2)\nqc.h(0)\nqc.cx(0, 1)",
+        output: null
+      }
+    ];
+
+    function sanitizeCells(rawCells) {
+      if (!Array.isArray(rawCells) || rawCells.length === 0) return defaultCells();
+      return rawCells
+        .filter((c) => c && typeof c === "object")
+        .map((c, idx) => ({
+          id: typeof c.id === "string" && c.id ? c.id : `cell-${idx + 1}`,
+          type: c.type === "markdown" ? "markdown" : "code",
+          editing: Boolean(c.editing ?? (c.type !== "markdown")),
+          kernel: SUPPORTED_KERNELS.includes(c.kernel) || c.kernel === "inherit" ? c.kernel : "inherit",
+          executionCount: typeof c.executionCount === "number" ? c.executionCount : null,
+          source: typeof c.source === "string" ? c.source : "",
+          output: c.output && typeof c.output === "object" ? c.output : null
+        }));
     }
 
-    *,
-    *::before,
-    *::after {
-      box-sizing: border-box;
-    }
-
-    html,
-    body {
-      margin: 0;
-      padding: 0;
-      min-height: 100vh;
-      font-family: var(--font-mono);
-      background:
-        radial-gradient(circle at 14% 0%, rgba(56, 189, 248, 0.14) 0%, transparent 45%),
-        radial-gradient(circle at 86% 6%, rgba(103, 232, 249, 0.09) 0%, transparent 40%),
-        linear-gradient(180deg, #1b1528 0%, var(--bg-canvas) 65%, #130e1c 100%);
-      color: var(--text-primary);
-      line-height: 1.5;
-      overflow-x: clip;
-    }
-
-    .marine-glow-text {
-      color: var(--marine-bright);
-      text-shadow: var(--marine-glow);
-    }
-
-    .marine-glow-border {
-      border-color: rgba(103, 232, 249, 0.65);
-      box-shadow: var(--marine-box-glow);
-    }
-
-    .colab-grid-bg {
-      background-image:
-        linear-gradient(to right, rgba(125, 211, 252, 0.035) 1px, transparent 1px),
-        linear-gradient(to bottom, rgba(125, 211, 252, 0.035) 1px, transparent 1px);
-      background-size: 22px 22px;
-    }
-
-    textarea.code-editor {
-      font-family: var(--font-mono);
-      font-size: 13px;
-      line-height: 1.55;
-      tab-size: 2;
-      white-space: pre;
-      overflow-x: auto;
-      resize: vertical;
-      min-height: 94px;
-      background-color: var(--bg-terminal);
-      color: var(--text-primary);
-      border: 1px solid var(--border-subtle);
-      border-radius: 10px;
-      padding: 12px 14px;
-      transition: border-color 0.15s ease, box-shadow 0.15s ease;
-    }
-
-    textarea.code-editor:focus {
-      outline: none;
-      border-color: var(--marine-bright);
-      box-shadow: 0 0 0 2px rgba(103, 232, 249, 0.22), 0 0 16px rgba(56, 189, 248, 0.25);
-    }
-
-    .markdown-preview h1,
-    .markdown-preview h2,
-    .markdown-preview h3 {
-      color: var(--marine-bright);
-      text-shadow: 0 0 12px rgba(56, 189, 248, 0.28);
-      margin-top: 0.3rem;
-      margin-bottom: 0.55rem;
-      font-weight: 700;
-    }
-
-    .markdown-preview h1 { font-size: 1.22rem; }
-    .markdown-preview h2 { font-size: 1.04rem; }
-    .markdown-preview h3 { font-size: 0.94rem; }
-
-    .markdown-preview p {
-      margin: 0.42rem 0;
-      color: var(--text-primary);
-      font-size: 13px;
-    }
-
-    .markdown-preview ul {
-      margin: 0.35rem 0 0.6rem 1.2rem;
-      padding: 0;
-      list-style-type: disc;
-      color: var(--text-muted);
-      font-size: 13px;
-    }
-
-    .markdown-preview code {
-      background: rgba(56, 189, 248, 0.14);
-      color: var(--marine-bright);
-      border: 1px solid rgba(125, 211, 252, 0.25);
-      padding: 1px 6px;
-      border-radius: 6px;
-      font-size: 12px;
-    }
-
-    .markdown-preview pre {
-      background: var(--bg-terminal);
-      border: 1px solid var(--border-subtle);
-      border-radius: 10px;
-      padding: 10px 12px;
-      overflow-x: auto;
-      font-size: 12px;
-      color: var(--marine-soft);
-    }
-
-    .markdown-preview a {
-      color: var(--marine-bright);
-      text-decoration: underline;
-      text-underline-offset: 3px;
-    }
-
-    .notebook-cell-card {
-      position: relative;
-      transition: border-color 0.16s ease, box-shadow 0.16s ease, transform 0.14s ease;
-    }
-
-    .notebook-cell-card:hover,
-    .notebook-cell-card:focus-within {
-      border-color: rgba(103, 232, 249, 0.55);
-      box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.22), 0 10px 26px rgba(10, 7, 16, 0.55);
-    }
-
-    .notebook-cell-card .cell-hover-actions {
-      opacity: 0.72;
-      transition: opacity 0.15s ease;
-    }
-
-    .notebook-cell-card:hover .cell-hover-actions,
-    .notebook-cell-card:focus-within .cell-hover-actions {
-      opacity: 1;
-    }
-
-    ::-webkit-scrollbar {
-      width: 8px;
-      height: 8px;
-    }
-
-    ::-webkit-scrollbar-track {
-      background: var(--bg-terminal);
-    }
-
-    ::-webkit-scrollbar-thumb {
-      background: var(--border-strong);
-      border-radius: 999px;
-    }
-
-    ::-webkit-scrollbar-thumb:hover {
-      background: var(--marine-core);
-    }
-
-    @keyframes marinePulse {
-      0%, 100% { opacity: 1; box-shadow: 0 0 8px var(--marine-bright); }
-      50% { opacity: 0.45; box-shadow: 0 0 2px var(--marine-core); }
-    }
-
-    .marine-pulse {
-      animation: marinePulse 1.7s ease-in-out infinite;
-    }
-  </style>
-</head>
-
-<body class="colab-grid-bg min-h-screen text-[#e0f2fe]">
-  <div class="mx-auto max-w-7xl px-3 py-3 sm:px-5 sm:py-5 space-y-3.5">
-
-    <!-- ===================================================================
-         Colab 2.0 Top Command-Bar & Minimal-WebServer Status
-         =================================================================== -->
-    <header class="marine-glow-border rounded-2xl border bg-[#221a30]/95 p-3.5 sm:p-4 shadow-2xl backdrop-blur-md">
-      <div class="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
-        <div class="space-y-1">
-          <div class="flex flex-wrap items-center gap-2">
-            <button
-              id="btn-toggle-sidebar"
-              type="button"
-              class="rounded-xl border border-[#3c2d54] bg-[#130e1c] px-2.5 py-1 text-xs font-bold text-[#7dd3fc] transition hover:border-[#67e8f9] hover:text-[#67e8f9]"
-              title="Outline- & Runtime-Seitenleiste ein-/ausblenden"
-            >
-              ☰ Studio-Leiste
-            </button>
-            <h1 class="marine-glow-text text-base sm:text-xl font-bold tracking-tight">
-              v1rtu4lyz1um.com
-            </h1>
-            <span class="rounded-full border border-[#38bdf8]/50 bg-[#38bdf8]/12 px-2.5 py-0.5 text-[11px] font-semibold text-[#67e8f9]">
-              MetaKernel 2.0 Colab Studio
-            </span>
-            <span id="execution-counter-badge" class="rounded-full border border-[#3c2d54] bg-[#130e1c] px-2.5 py-0.5 text-[11px] text-[#7dd3fc]">
-              0 Ausführungen
-            </span>
-          </div>
-          <p class="text-xs text-[#9ec5e5]">
-            Minimal WebServer (<code class="text-[#67e8f9]">POST /api/metakernel/execute</code>) · Live-Canvas-Puls · Magic-Befehle &amp; lokaler Simulator-Fallback
-          </p>
-        </div>
-
-        <!-- Runtime / Kernel Status-Pill -->
-        <div class="flex flex-wrap items-center gap-2 rounded-xl border border-[#3c2d54] bg-[#130e1c] px-3 py-2 text-xs">
-          <span id="server-status-dot" class="marine-pulse inline-block h-2.5 w-2.5 rounded-full bg-[#38bdf8]"></span>
-          <span id="server-status-label" class="font-bold text-[#67e8f9]">Runtime bereit</span>
-          <span class="text-[#3c2d54]">|</span>
-          <span id="server-latency-label" class="text-[#9ec5e5]">Route: /api/metakernel/execute</span>
-        </div>
-      </div>
-
-      <!-- Backend-URL, Schnellaktionen (DOM2ORM / Files / NotebookDom) & Fallback-Schalter -->
-      <div class="mt-3 grid grid-cols-1 gap-2.5 border-t border-[#3c2d54]/80 pt-3 lg:grid-cols-12 lg:items-center">
-        <div class="flex flex-col gap-2 sm:flex-row sm:items-center lg:col-span-6">
-          <label for="backend-base-url" class="shrink-0 text-xs font-semibold text-[#7dd3fc]">
-            WebServer URL:
-          </label>
-          <input
-            id="backend-base-url"
-            type="url"
-            value="https://v1rtu4lyz1um.com"
-            placeholder="https://v1rtu4lyz1um.com oder http://127.0.0.1:8000"
-            class="flex-1 rounded-xl border border-[#3c2d54] bg-[#130e1c] px-3 py-1.5 text-xs text-[#e0f2fe] placeholder-[#6b86a3] focus:border-[#67e8f9] focus:outline-none"
-          />
-          <button
-            id="btn-probe-server"
-            type="button"
-            class="rounded-xl border border-[#38bdf8]/70 bg-[#38bdf8]/15 px-3 py-1.5 text-xs font-bold text-[#67e8f9] transition hover:bg-[#38bdf8]/25 active:translate-y-px"
-          >
-            Server prüfen
-          </button>
-        </div>
-
-        <!-- Schnellaktionen für DOM2ORM, Local File Server & NotebookDom -->
-        <div class="flex flex-wrap items-center justify-between gap-2 lg:col-span-6 lg:justify-end">
-          <div class="flex flex-wrap items-center gap-1.5">
-            <button
-              id="quick-dom2orm"
-              type="button"
-              class="rounded-lg border border-[#38bdf8]/50 bg-[#130e1c] px-2.5 py-1 text-[11px] font-semibold text-[#67e8f9] transition hover:border-[#67e8f9] hover:bg-[#38bdf8]/15"
-              title="JSONPath $.nodes.* auf Workspace ausführen"
-            >
-              DOM2ORM $.nodes.*
-            </button>
-            <button
-              id="quick-files"
-              type="button"
-              class="rounded-lg border border-[#3c2d54] bg-[#130e1c] px-2.5 py-1 text-[11px] text-[#7dd3fc] transition hover:border-[#67e8f9]"
-              title="Local File Server (/files/) abfragen"
-            >
-              /files/
-            </button>
-            <button
-              id="quick-notebooks"
-              type="button"
-              class="rounded-lg border border-[#3c2d54] bg-[#130e1c] px-2.5 py-1 text-[11px] text-[#7dd3fc] transition hover:border-[#67e8f9]"
-              title="NotebookDom (/api/notebooks) abfragen"
-            >
-              NotebookDom
-            </button>
-          </div>
-
-          <label class="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[#3c2d54] bg-[#130e1c] px-2.5 py-1 text-[11px] text-[#9ec5e5] hover:border-[#38bdf8]">
-            <input
-              id="force-local-fallback"
-              type="checkbox"
-              class="h-3.5 w-3.5 accent-[#38bdf8]"
-            />
-            <span>Lokaler Simulator</span>
-          </label>
-        </div>
-      </div>
-    </header>
-
-    <!-- ===================================================================
-         Colab 2.0 Aktions-Toolbar
-         =================================================================== -->
-    <nav
-      aria-label="Colab 2.0 Notebook Toolbar"
-      class="sticky top-2 z-20 rounded-2xl border border-[#3c2d54] bg-[#221a30]/95 p-2.5 shadow-xl backdrop-blur-md"
-    >
-      <div class="flex flex-wrap items-center justify-between gap-2">
-        <div class="flex flex-wrap items-center gap-1.5 sm:gap-2">
-          <button
-            id="btn-add-code"
-            type="button"
-            class="rounded-xl border border-[#67e8f9] bg-[#38bdf8] px-3 py-1.5 text-xs font-bold text-[#0c192c] shadow-[0_0_14px_rgba(56,189,248,0.35)] transition hover:bg-[#67e8f9] active:translate-y-px"
-          >
-            + Code
-          </button>
-          <button
-            id="btn-add-markdown"
-            type="button"
-            class="rounded-xl border border-[#38bdf8]/60 bg-[#130e1c] px-3 py-1.5 text-xs font-semibold text-[#67e8f9] transition hover:bg-[#38bdf8]/15 active:translate-y-px"
-          >
-            + Markdown
-          </button>
-          <button
-            id="btn-add-magic"
-            type="button"
-            class="rounded-xl border border-[#7dd3fc]/60 bg-[#130e1c] px-3 py-1.5 text-xs font-semibold text-[#7dd3fc] transition hover:border-[#67e8f9] hover:bg-[#38bdf8]/15 active:translate-y-px"
-            title="Neue Magic-Zelle (%metakernel / %%c / %%qiskit / %%jsonpath) einfügen"
-          >
-            + Magic
-          </button>
-          <button
-            id="btn-run-all"
-            type="button"
-            class="rounded-xl border border-[#67e8f9]/70 bg-[#38bdf8]/20 px-3 py-1.5 text-xs font-bold text-[#67e8f9] transition hover:bg-[#38bdf8]/30 active:translate-y-px"
-          >
-            ▶ Run All
-          </button>
-          <button
-            id="btn-clear-outputs"
-            type="button"
-            class="rounded-xl border border-[#3c2d54] bg-[#130e1c] px-2.5 py-1.5 text-xs text-[#9ec5e5] transition hover:border-[#67e8f9] hover:text-[#e0f2fe] active:translate-y-px"
-          >
-            Clear Outputs
-          </button>
-        </div>
-
-        <div class="flex flex-wrap items-center gap-1.5 sm:gap-2">
-          <div class="flex items-center gap-1.5 rounded-xl border border-[#3c2d54] bg-[#130e1c] px-2.5 py-1">
-            <label for="default-kernel-select" class="text-[11px] text-[#9ec5e5]">Kernel:</label>
-            <select
-              id="default-kernel-select"
-              class="bg-transparent text-xs font-bold text-[#67e8f9] focus:outline-none"
-            >
-              <option value="metakernel" class="bg-[#181322] text-[#e0f2fe]">metakernel</option>
-              <option value="python3" class="bg-[#181322] text-[#e0f2fe]">python3</option>
-              <option value="c/mcc" class="bg-[#181322] text-[#e0f2fe]">c/mcc</option>
-              <option value="qiskit-sim" class="bg-[#181322] text-[#e0f2fe]">qiskit-sim</option>
-              <option value="jsonpath" class="bg-[#181322] text-[#e0f2fe]">jsonpath</option>
-            </select>
-          </div>
-
-          <button
-            id="btn-export-ipynb"
-            type="button"
-            class="rounded-xl border border-[#3c2d54] bg-[#130e1c] px-2.5 py-1.5 text-xs text-[#7dd3fc] transition hover:border-[#67e8f9] active:translate-y-px"
-          >
-            Export .ipynb
-          </button>
-          <button
-            id="btn-import-trigger"
-            type="button"
-            class="rounded-xl border border-[#3c2d54] bg-[#130e1c] px-2.5 py-1.5 text-xs text-[#7dd3fc] transition hover:border-[#67e8f9] active:translate-y-px"
-          >
-            Import
-          </button>
-          <input id="import-file-input" type="file" accept=".ipynb,.json,application/json" class="hidden" />
-
-          <button
-            id="btn-reset-runtime"
-            type="button"
-            class="rounded-xl border border-[#3c2d54] bg-[#130e1c] px-2.5 py-1.5 text-xs font-semibold text-[#67e8f9] transition hover:border-[#67e8f9] hover:bg-[#38bdf8]/15 active:translate-y-px"
-          >
-            Reset Runtime
-          </button>
-        </div>
-      </div>
-    </nav>
-
-    <!-- ===================================================================
-         Colab 2.0 Studio-Layout: Umschaltbare Seitenleiste + Notebook-Stream
-         =================================================================== -->
-    <div class="grid grid-cols-1 gap-4 lg:grid-cols-12">
-      <!-- Linke Studio-Leiste (Outline, Magic-Snippets & Runtime-Metriken) -->
-      <aside
-        id="studio-sidebar"
-        aria-label="Notebook Outline und Runtime Steuerung"
-        class="rounded-2xl border border-[#3c2d54] bg-[#221a30]/90 p-3.5 shadow-xl lg:col-span-3 space-y-4 h-fit lg:sticky lg:top-20"
-      >
-        <div class="space-y-2">
-          <div class="flex items-center justify-between">
-            <h2 class="text-xs font-bold uppercase tracking-wider text-[#67e8f9]">Outline &amp; Zellen</h2>
-            <span id="sidebar-cell-count" class="rounded-full bg-[#130e1c] px-2 py-0.5 text-[10px] text-[#7dd3fc]">0</span>
-          </div>
-          <div id="notebook-outline-list" class="max-h-56 overflow-y-auto space-y-1 pr-0.5">
-            <!-- Dynamisch befüllt -->
-          </div>
-        </div>
-
-        <div class="border-t border-[#3c2d54]/80 pt-3 space-y-2">
-          <h3 class="text-xs font-bold uppercase tracking-wider text-[#7dd3fc]">Magic-Vorlagen</h3>
-          <div class="grid grid-cols-2 gap-1.5 text-[11px]">
-            <button
-              type="button"
-              data-magic-snippet="metakernel"
-              class="rounded-lg border border-[#3c2d54] bg-[#130e1c] px-2 py-1.5 text-left text-[#67e8f9] hover:border-[#67e8f9]"
-            >
-              %metakernel
-            </button>
-            <button
-              type="button"
-              data-magic-snippet="c"
-              class="rounded-lg border border-[#3c2d54] bg-[#130e1c] px-2 py-1.5 text-left text-[#67e8f9] hover:border-[#67e8f9]"
-            >
-              %%c
-            </button>
-            <button
-              type="button"
-              data-magic-snippet="qiskit"
-              class="rounded-lg border border-[#3c2d54] bg-[#130e1c] px-2 py-1.5 text-left text-[#67e8f9] hover:border-[#67e8f9]"
-            >
-              %%qiskit
-            </button>
-            <button
-              type="button"
-              data-magic-snippet="jsonpath"
-              class="rounded-lg border border-[#3c2d54] bg-[#130e1c] px-2 py-1.5 text-left text-[#67e8f9] hover:border-[#67e8f9]"
-            >
-              %%jsonpath
-            </button>
-          </div>
-        </div>
-
-        <div class="border-t border-[#3c2d54]/80 pt-3 space-y-2">
-          <div class="flex items-center justify-between">
-            <h3 class="text-xs font-bold uppercase tracking-wider text-[#7dd3fc]">Marine Signal-Puls</h3>
-            <span id="canvas-pulse-readout" class="text-[10px] text-[#67e8f9]">#0</span>
-          </div>
-          <canvas
-            id="v1rtu4lyz1um-canvas"
-            class="h-24 w-full rounded-xl border border-[#38bdf8]/40 bg-[#130e1c] block"
-          ></canvas>
-        </div>
-      </aside>
-
-      <!-- Rechter Hauptbereich: Zellen-Stream -->
-      <main
-        id="notebook-main-column"
-        aria-label="Notebook Zellen"
-        class="lg:col-span-9 space-y-3.5"
-      >
-        <div id="notebook-cells-container" class="space-y-3.5">
-          <!-- Dynamisch gerenderte Zellen -->
-        </div>
-
-        <div class="flex flex-wrap items-center justify-center gap-2.5 rounded-2xl border border-dashed border-[#38bdf8]/40 bg-[#221a30]/60 p-3">
-          <button
-            id="btn-bottom-add-code"
-            type="button"
-            class="rounded-xl border border-[#38bdf8]/60 bg-[#130e1c] px-3.5 py-1.5 text-xs font-bold text-[#67e8f9] transition hover:border-[#67e8f9] hover:bg-[#38bdf8]/15"
-          >
-            + Code-Zelle
-          </button>
-          <button
-            id="btn-bottom-add-markdown"
-            type="button"
-            class="rounded-xl border border-[#3c2d54] bg-[#130e1c] px-3.5 py-1.5 text-xs font-semibold text-[#7dd3fc] transition hover:border-[#67e8f9]"
-          >
-            + Markdown-Zelle
-          </button>
-          <button
-            id="btn-bottom-add-magic"
-            type="button"
-            class="rounded-xl border border-[#3c2d54] bg-[#130e1c] px-3.5 py-1.5 text-xs font-semibold text-[#7dd3fc] transition hover:border-[#67e8f9]"
-          >
-            + Magic-Zelle
-          </button>
-        </div>
-      </main>
-    </div>
-
-    <!-- ===================================================================
-         Minimal-WebServer-Konsole, JSON-Inspektor & ReactPy-Mount
-         =================================================================== -->
-    <section
-      aria-label="Minimal WebServer Log und JSON Inspektor"
-      class="grid grid-cols-1 gap-4 lg:grid-cols-12"
-    >
-      <div class="rounded-2xl border border-[#3c2d54] bg-[#221a30] p-4 shadow-xl lg:col-span-7 space-y-2.5">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <div class="flex items-center gap-2">
-            <h2 class="text-sm font-bold text-[#67e8f9]">Minimal WebServer &amp; Kernel Log</h2>
-            <span id="log-entries-count" class="rounded-full border border-[#38bdf8]/30 bg-[#130e1c] px-2 py-0.5 text-[11px] text-[#7dd3fc]">
-              0 Einträge
-            </span>
-          </div>
-          <div class="flex items-center gap-2">
-            <button
-              id="btn-copy-log"
-              type="button"
-              class="rounded-lg border border-[#3c2d54] bg-[#130e1c] px-2.5 py-1 text-[11px] text-[#7dd3fc] hover:border-[#67e8f9]"
-            >
-              Log kopieren
-            </button>
-            <button
-              id="btn-clear-log"
-              type="button"
-              class="rounded-lg border border-[#3c2d54] bg-[#130e1c] px-2.5 py-1 text-[11px] text-[#9ec5e5] hover:border-[#67e8f9]"
-            >
-              Log leeren
-            </button>
-          </div>
-        </div>
-
-        <div
-          id="server-log-console"
-          class="h-52 overflow-y-auto rounded-xl border border-[#3c2d54] bg-[#130e1c] p-3 text-xs space-y-1.5"
-        ></div>
-      </div>
-
-      <div class="rounded-2xl border border-[#3c2d54] bg-[#221a30] p-4 shadow-xl lg:col-span-5 space-y-2.5">
-        <div class="flex items-center justify-between gap-2">
-          <h2 class="text-sm font-bold text-[#7dd3fc]">JSON Payload Inspektor</h2>
-          <span id="inspector-source-badge" class="rounded-full border border-[#3c2d54] bg-[#130e1c] px-2 py-0.5 text-[11px] text-[#9ec5e5]">
-            idle
-          </span>
-        </div>
-        <pre
-          id="json-payload-inspector"
-          class="h-52 overflow-auto rounded-xl border border-[#3c2d54] bg-[#130e1c] p-3 text-[11px] text-[#7dd3fc] whitespace-pre-wrap break-words"
-        >{
-  "service": "v1rtu4lyz1um-metakernel-2.0",
-  "route": "/api/metakernel/execute",
-  "theme": "bright-glowing-marine-blue",
-  "status": "ready"
-}</pre>
-      </div>
-    </section>
-
-    <!-- Mount-Container für externe Widgets / ReactPy -->
-    <section
-      id="reactpy-remote-mount"
-      aria-label="ReactPy Mount"
-      class="rounded-2xl border border-[#38bdf8]/40 bg-[#221a30]/85 p-3.5"
-    >
-      <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
-        <span class="font-semibold text-[#67e8f9]">ReactPy / Remote Widget Mount Container</span>
-        <span class="text-[#9ec5e5]">Target: <code class="text-[#67e8f9]">#reactpy-remote-mount</code> · Bereit</span>
-      </div>
-    </section>
-
-    <!-- Nicht-blockierende Toast-Nachricht -->
-    <div
-      id="toast-banner"
-      role="status"
-      aria-live="polite"
-      class="hidden rounded-xl border border-[#67e8f9] bg-[#221a30] px-4 py-2.5 text-xs text-[#e0f2fe] shadow-2xl"
-    ></div>
-  </div>
-
-  <script>
-    (() => {
-      "use strict";
-
-      /* =====================================================================
-         1. Zustand, Magic-Vorlagen & Persistenz
-         ===================================================================== */
-      const STORAGE_KEY = "v1rtu4lyz1um_metakernel_colab2_v1";
-      const SUPPORTED_KERNELS = ["metakernel", "python3", "c/mcc", "qiskit-sim", "jsonpath"];
-
-      const MAGIC_TEMPLATES = {
-        metakernel: {
-          kernel: "metakernel",
-          source: [
-            "%metakernel status",
-            "cluster_nodes = 256",
-            "print(f'MetaKernel aktiv auf {cluster_nodes} Nodes')"
-          ].join("\n")
-        },
-        c: {
-          kernel: "c/mcc",
-          source: [
-            "%%c",
-            "#include <stdint.h>",
-            "int main(void) {",
-            "  uint32_t marine_clk_mhz = 144;",
-            "  return (int)(marine_clk_mhz + 8);",
-            "}"
-          ].join("\n")
-        },
-        qiskit: {
-          kernel: "qiskit-sim",
-          source: [
-            "%%qiskit shots=2048",
-            "qc = QuantumCircuit(2)",
-            "qc.h(0)",
-            "qc.cx(0, 1)",
-            "qc.measure_all()",
-            "run(qc, shots=2048)"
-          ].join("\n")
-        },
-        jsonpath: {
-          kernel: "jsonpath",
-          source: [
-            "%%jsonpath",
-            "$.nodes.*"
-          ].join("\n")
-        }
-      };
-
-      const createDefaultCells = () => [
-        {
-          id: "cell-intro-md",
-          type: "markdown",
-          editing: false,
-          kernel: "inherit",
-          executionCount: null,
-          source: [
-            "# v1rtu4lyz1um.com · MetaKernel 2.0 Colab Studio",
-            "Interaktiver Notebook-Arbeitsplatz im **Bright Glowing Marine Blue**-Design mit **Minimal WebServer** (`POST /api/metakernel/execute`), Magic-Befehlen (`%metakernel`, `%%c`, `%%qiskit`, `%%jsonpath`) und automatischem lokalem Simulator-Fallback.",
-            "- **Ausführen:** `Shift + Enter` oder `▶ Run` direkt an der Zelle.",
-            "- **Schnellzugriff:** Nutze oben `DOM2ORM $.nodes.*`, `/files/` oder `NotebookDom` sowie links die Magic-Vorlagen."
-          ].join("\n"),
-          output: null
-        },
-        {
-          id: "cell-jsonpath-nodes",
-          type: "code",
-          editing: true,
-          kernel: "jsonpath",
-          executionCount: null,
-          source: [
-            "%%jsonpath",
-            "$.nodes.*"
-          ].join("\n"),
-          output: null
-        },
-        {
-          id: "cell-py-session",
-          type: "code",
-          editing: true,
-          kernel: "python3",
-          executionCount: null,
-          source: [
-            "# Session-Variablen im MetaKernel 2.0",
-            "blades = 16",
-            "cores_per_blade = 512",
-            "total_cores = blades * cores_per_blade",
-            "print(f'Cluster-Kapazität: {total_cores} Kerne über {blades} Blades')",
-            "total_cores"
-          ].join("\n"),
-          output: null
-        },
-        {
-          id: "cell-qiskit-bell",
-          type: "code",
-          editing: true,
-          kernel: "qiskit-sim",
-          executionCount: null,
-          source: [
-            "%%qiskit shots=1024",
-            "qc = QuantumCircuit(2)",
-            "qc.h(0)",
-            "qc.cx(0, 1)",
-            "qc.measure_all()",
-            "run(qc, shots=1024)"
-          ].join("\n"),
-          output: null
-        },
-        {
-          id: "cell-cmcc-kernel",
-          type: "code",
-          editing: true,
-          kernel: "c/mcc",
-          executionCount: null,
-          source: [
-            "%%c",
-            "#include <stdint.h>",
-            "int main(void) {",
-            "  uint32_t bus_mhz = 100;",
-            "  return (int)(bus_mhz * 2);",
-            "}"
-          ].join("\n"),
-          output: null
-        }
-      ];
-
-      const createDefaultState = () => ({
-        backendBaseUrl: "https://v1rtu4lyz1um.com",
-        forceLocalFallback: false,
-        defaultKernel: "metakernel",
-        sidebarOpen: true,
-        executionCounter: 0,
-        cells: createDefaultCells(),
-        logs: [],
-        lastInspectorPayload: {
-          service: "v1rtu4lyz1um-metakernel-2.0",
-          route: "/api/metakernel/execute",
-          theme: "bright-glowing-marine-blue",
-          status: "ready"
-        }
-      });
-
-      const loadState = () => {
-        try {
-          const raw = localStorage.getItem(STORAGE_KEY);
-          if (!raw) return createDefaultState();
-          const parsed = JSON.parse(raw);
-          const base = createDefaultState();
-          return {
-            ...base,
-            ...parsed,
-            cells: Array.isArray(parsed.cells) && parsed.cells.length > 0
-              ? parsed.cells
-              : createDefaultCells(),
-            logs: Array.isArray(parsed.logs) ? parsed.logs.slice(-100) : []
-          };
-        } catch (err) {
-          return createDefaultState();
-        }
-      };
-
-      let state = loadState();
-
-      const sessionContext = {
-        vars: {
-          blades: 16,
-          cores_per_blade: 512,
-          total_cores: 8192,
-          server_name: "v1rtu4lyz1um-metakernel-2.0"
-        },
-        workspace: {
-          nodes: {
-            "node-01": { role: "head-metakernel", arch: "riscv64", status: "online", load: 0.24 },
-            "node-02": { role: "compute-blade", arch: "riscv32", status: "online", load: 0.61 },
-            "node-03": { role: "qiskit-simulator", arch: "x86_64", status: "online", load: 0.38 },
-            "node-04": { role: "storage-sdhc", arch: "arm64", status: "standby", load: 0.05 }
-          },
-          cluster: {
-            host: "v1rtu4lyz1um.com",
-            protocol: "HTTP/1.1 + MetaKernel JSON-RPC",
-            blades: [
-              { id: "blade-01", cores: 512, temp_c: 40.8, status: "online" },
-              { id: "blade-02", cores: 512, temp_c: 42.1, status: "online" },
-              { id: "blade-03", cores: 512, temp_c: 54.6, status: "throttled" },
-              { id: "blade-04", cores: 512, temp_c: 39.9, status: "online" }
-            ]
-          },
-          files: ["/files/notebook.ipynb", "/files/metakernel_config.json", "/files/sdhc_pool.img"],
-          notebooks: ["v1rtu4lyz1um_metakernel_2_0.ipynb", "riscv_cluster_bench.ipynb"],
-          dom: {
-            title: "v1rtu4lyz1um.com",
-            mount: "#reactpy-remote-mount",
-            route: "/api/metakernel/execute"
-          }
-        }
-      };
-
-      const saveState = () => {
-        try {
-          localStorage.setItem(
-            STORAGE_KEY,
-            JSON.stringify({
-              ...state,
-              logs: state.logs.slice(-100)
-            })
-          );
-        } catch (err) {
-          // Speicherlimit ignorieren
-        }
-      };
-
-      /* =====================================================================
-         2. DOM-Referenzen
-         ===================================================================== */
-      const dom = {
-        backendBaseUrl: document.getElementById("backend-base-url"),
-        forceLocalFallback: document.getElementById("force-local-fallback"),
-        defaultKernelSelect: document.getElementById("default-kernel-select"),
-        serverStatusDot: document.getElementById("server-status-dot"),
-        serverStatusLabel: document.getElementById("server-status-label"),
-        serverLatencyLabel: document.getElementById("server-latency-label"),
-        executionCounterBadge: document.getElementById("execution-counter-badge"),
-        sidebar: document.getElementById("studio-sidebar"),
-        mainColumn: document.getElementById("notebook-main-column"),
-        sidebarCellCount: document.getElementById("sidebar-cell-count"),
-        outlineList: document.getElementById("notebook-outline-list"),
-        cellsContainer: document.getElementById("notebook-cells-container"),
-        logConsole: document.getElementById("server-log-console"),
-        logEntriesCount: document.getElementById("log-entries-count"),
-        inspectorSourceBadge: document.getElementById("inspector-source-badge"),
-        jsonInspector: document.getElementById("json-payload-inspector"),
-        toastBanner: document.getElementById("toast-banner"),
-        importFileInput: document.getElementById("import-file-input"),
-        canvas: document.getElementById("v1rtu4lyz1um-canvas"),
-        canvasReadout: document.getElementById("canvas-pulse-readout")
-      };
-
-      /* =====================================================================
-         3. Hilfsfunktionen (Escaping, Toast, Logging, Markdown, Magic-Parser)
-         ===================================================================== */
-      let toastTimer = null;
-      const showToast = (message, tone = "info") => {
-        if (!dom.toastBanner) return;
-        const borderMap = {
-          info: "border-[#38bdf8] text-[#e0f2fe]",
-          success: "border-[#67e8f9] text-[#e0f2fe]",
-          warn: "border-[#ffd166] text-[#e0f2fe]",
-          error: "border-[#fb7185] text-[#e0f2fe]"
-        };
-        dom.toastBanner.className = `fixed bottom-4 right-4 z-50 max-w-md rounded-xl border bg-[#221a30] px-4 py-2.5 text-xs shadow-2xl ${borderMap[tone] || borderMap.info}`;
-        dom.toastBanner.textContent = message;
-        dom.toastBanner.classList.remove("hidden");
-        clearTimeout(toastTimer);
-        toastTimer = setTimeout(() => {
-          dom.toastBanner.classList.add("hidden");
-        }, 3200);
-      };
-
-      const escapeHtml = (str) =>
-        String(str ?? "")
-          .replace(/&/g, "&amp;")
-          .replace(/</g, "&lt;")
-          .replace(/>/g, "&gt;")
-          .replace(/"/g, "&quot;")
-          .replace(/'/g, "&#39;");
-
-      const appendLog = (level, message) => {
-        const now = new Date();
-        const ts = now.toTimeString().split(" ")[0];
-        state.logs.push({
-          id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          ts,
-          level,
-          message
-        });
-        if (state.logs.length > 100) {
-          state.logs = state.logs.slice(-100);
-        }
-        saveState();
-        renderLogs();
-      };
-
-      const setServerStatus = (mode, detailText = "") => {
-        if (mode === "remote-ok") {
-          dom.serverStatusDot.className = "marine-pulse inline-block h-2.5 w-2.5 rounded-full bg-[#67e8f9]";
-          dom.serverStatusLabel.className = "font-bold text-[#67e8f9]";
-          dom.serverStatusLabel.textContent = "Minimal WebServer verbunden";
-        } else if (mode === "checking") {
-          dom.serverStatusDot.className = "marine-pulse inline-block h-2.5 w-2.5 rounded-full bg-[#38bdf8]";
-          dom.serverStatusLabel.className = "font-bold text-[#7dd3fc]";
-          dom.serverStatusLabel.textContent = "Verbinde mit WebServer…";
-        } else {
-          dom.serverStatusDot.className = "marine-pulse inline-block h-2.5 w-2.5 rounded-full bg-[#38bdf8]";
-          dom.serverStatusLabel.className = "font-bold text-[#67e8f9]";
-          dom.serverStatusLabel.textContent = "Runtime & Simulator bereit";
-        }
-        if (detailText) {
-          dom.serverLatencyLabel.textContent = detailText;
-        }
-      };
-
-      // Erkennt Magic-Zeilen wie `%%c`, `%%qiskit shots=2048`, `%%jsonpath` oder `%metakernel ...`
-      const resolveMagicAndKernel = (rawCode, fallbackKernel) => {
-        const lines = String(rawCode || "").split("\n");
-        const firstLine = (lines[0] || "").trim();
-
-        const cellMagicMatch = firstLine.match(/^%%([a-zA-Z0-9_-]+)(?:\s+(.*))?$/);
-        if (cellMagicMatch) {
-          const magicName = cellMagicMatch[1].toLowerCase();
-          const magicArgs = (cellMagicMatch[2] || "").trim();
-          const restBody = lines.slice(1).join("\n");
-
-          const kernelMap = {
-            c: "c/mcc",
-            mcc: "c/mcc",
-            qiskit: "qiskit-sim",
-            "qiskit-sim": "qiskit-sim",
-            jsonpath: "jsonpath",
-            python: "python3",
-            python3: "python3",
-            metakernel: "metakernel"
-          };
-
-          return {
-            kernel: kernelMap[magicName] || fallbackKernel,
-            magicName: `%%${magicName}`,
-            magicArgs,
-            codeBody: restBody
-          };
-        }
-
-        const lineMagicMatch = firstLine.match(/^%([a-zA-Z0-9_-]+)(?:\s+(.*))?$/);
-        if (lineMagicMatch) {
-          const magicName = lineMagicMatch[1].toLowerCase();
-          const magicArgs = (lineMagicMatch[2] || "").trim();
-          return {
-            kernel: magicName === "jsonpath" ? "jsonpath" : "metakernel",
-            magicName: `%${magicName}`,
-            magicArgs,
-            codeBody: rawCode
-          };
-        }
-
+    function loadInitialState() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (!raw) throw new Error("empty");
+        const parsed = JSON.parse(raw);
         return {
-          kernel: fallbackKernel,
-          magicName: null,
-          magicArgs: "",
-          codeBody: rawCode
+          backendBaseUrl: typeof parsed.backendBaseUrl === "string" ? parsed.backendBaseUrl : "https://v1rtu4lyz1um.com",
+          forceLocalFallback: Boolean(parsed.forceLocalFallback),
+          defaultKernel: SUPPORTED_KERNELS.includes(parsed.defaultKernel) ? parsed.defaultKernel : "metakernel",
+          sidebarOpen: parsed.sidebarOpen !== false,
+          executionCounter: typeof parsed.executionCounter === "number" ? parsed.executionCounter : 0,
+          cells: sanitizeCells(parsed.cells),
+          logs: Array.isArray(parsed.logs) ? parsed.logs.slice(-100) : []
         };
-      };
-
-      const renderMarkdownToHtml = (mdText) => {
-        const lines = String(mdText || "").split("\n");
-        const htmlParts = [];
-        let inCodeBlock = false;
-        let codeBuffer = [];
-        let inList = false;
-
-        const formatInline = (text) => {
-          let out = escapeHtml(text);
-          out = out.replace(/`([^`]+)`/g, (_, code) => `<code>${escapeHtml(code)}</code>`);
-          out = out.replace(/\*\*([^*]+)\*\*/g, "<strong class='text-[#67e8f9]'>$1</strong>");
-          out = out.replace(/\*([^*]+)\*/g, "<em>$1</em>");
-          out = out.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, label, url) => {
-            return `<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${label}</a>`;
-          });
-          return out;
-        };
-
-        const closeListIfOpen = () => {
-          if (inList) {
-            htmlParts.push("</ul>");
-            inList = false;
-          }
-        };
-
-        for (const line of lines) {
-          if (line.trim().startsWith("```")) {
-            closeListIfOpen();
-            if (!inCodeBlock) {
-              inCodeBlock = true;
-              codeBuffer = [];
-            } else {
-              htmlParts.push(`<pre>${escapeHtml(codeBuffer.join("\n"))}</pre>`);
-              inCodeBlock = false;
-              codeBuffer = [];
-            }
-            continue;
-          }
-
-          if (inCodeBlock) {
-            codeBuffer.push(line);
-            continue;
-          }
-
-          const trimmed = line.trim();
-          if (!trimmed) {
-            closeListIfOpen();
-            continue;
-          }
-
-          if (trimmed.startsWith("### ")) {
-            closeListIfOpen();
-            htmlParts.push(`<h3>${formatInline(trimmed.slice(4))}</h3>`);
-          } else if (trimmed.startsWith("## ")) {
-            closeListIfOpen();
-            htmlParts.push(`<h2>${formatInline(trimmed.slice(3))}</h2>`);
-          } else if (trimmed.startsWith("# ")) {
-            closeListIfOpen();
-            htmlParts.push(`<h1>${formatInline(trimmed.slice(2))}</h1>`);
-          } else if (/^[-*+]\s+/.test(trimmed)) {
-            if (!inList) {
-              htmlParts.push("<ul>");
-              inList = true;
-            }
-            htmlParts.push(`<li>${formatInline(trimmed.replace(/^[-*+]\s+/, ""))}</li>`);
-          } else {
-            closeListIfOpen();
-            htmlParts.push(`<p>${formatInline(trimmed)}</p>`);
-          }
-        }
-
-        if (inCodeBlock && codeBuffer.length > 0) {
-          htmlParts.push(`<pre>${escapeHtml(codeBuffer.join("\n"))}</pre>`);
-        }
-        closeListIfOpen();
-
-        return htmlParts.join("\n") || "<p class='text-[#9ec5e5]'>Leere Markdown-Zelle</p>";
-      };
-
-      /* =====================================================================
-         4. Lokaler MetaKernel-Simulator (Fallback)
-         ===================================================================== */
-      const evaluatePythonLikeExpression = (expr, env) => {
-        let normalized = expr.trim();
-        normalized = normalized.replace(/f(['"])([\s\S]*?)\1/g, (_, quote, body) => {
-          const interpolated = body.replace(/\{([^}]+)\}/g, (__, innerExpr) => {
-            return String(evaluatePythonLikeExpression(innerExpr, env));
-          });
-          return JSON.stringify(interpolated);
-        });
-
-        normalized = normalized
-          .replace(/\bTrue\b/g, "true")
-          .replace(/\bFalse\b/g, "false")
-          .replace(/\bNone\b/g, "null");
-
-        const keys = Object.keys(env);
-        const values = keys.map((k) => env[k]);
-        // eslint-disable-next-line no-new-func
-        const fn = new Function(...keys, `"use strict"; return (${normalized});`);
-        return fn(...values);
-      };
-
-      const simulatePythonKernel = (code, stdoutLines) => {
-        const lines = code.split("\n");
-        let lastValue = null;
-        let hasLastValue = false;
-
-        for (const rawLine of lines) {
-          const line = rawLine.trim();
-          if (!line || line.startsWith("#") || line.startsWith("%")) continue;
-
-          const printMatch = line.match(/^print\(([\s\S]*)\)$/);
-          if (printMatch) {
-            const inner = printMatch[1].trim();
-            try {
-              const val = evaluatePythonLikeExpression(inner, sessionContext.vars);
-              stdoutLines.push(typeof val === "object" && val !== null ? JSON.stringify(val) : String(val));
-            } catch (e) {
-              stdoutLines.push(inner.replace(/^['"]|['"]$/g, ""));
-            }
-            continue;
-          }
-
-          const assignMatch = line.match(/^([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*([^=].*)$/);
-          if (assignMatch) {
-            const [, varName, rhs] = assignMatch;
-            const evaluated = evaluatePythonLikeExpression(rhs, sessionContext.vars);
-            sessionContext.vars[varName] = evaluated;
-            lastValue = evaluated;
-            hasLastValue = true;
-            continue;
-          }
-
-          const val = evaluatePythonLikeExpression(line, sessionContext.vars);
-          lastValue = val;
-          hasLastValue = true;
-        }
-
-        if (hasLastValue && lastValue !== undefined) {
-          stdoutLines.push(
-            typeof lastValue === "object" && lastValue !== null
-              ? JSON.stringify(lastValue, null, 2)
-              : String(lastValue)
-          );
-        }
-
-        return { stdout: stdoutLines.join("\n") || "(keine Ausgabe)" };
-      };
-
-      const simulateQiskitKernel = (code, magicArgs, stdoutLines) => {
-        const qubitMatch = code.match(/QuantumCircuit\(\s*(\d+)\s*\)/);
-        const numQubits = qubitMatch ? Math.min(Math.max(parseInt(qubitMatch[1], 10) || 2, 1), 6) : 2;
-        const argShotsMatch = (magicArgs || "").match(/shots\s*=\s*(\d+)/);
-        const codeShotsMatch = code.match(/shots\s*=\s*(\d+)/);
-        const rawShots = argShotsMatch ? argShotsMatch[1] : codeShotsMatch ? codeShotsMatch[1] : "1024";
-        const shots = Math.min(Math.max(parseInt(rawShots, 10) || 1024, 16), 16384);
-
-        const hasH = /\.(?:h)\s*\(/.test(code);
-        const hasCx = /\.(?:cx|cnot)\s*\(/.test(code);
-        const hasX = /\.(?:x)\s*\(/.test(code);
-        const numStates = 1 << numQubits;
-        const counts = {};
-
-        if (hasH && hasCx && numQubits >= 2) {
-          const bellStates = Array.from({ length: numStates }, (_, idx) => idx.toString(2).padStart(numQubits, "0"))
-            .filter((bits) => bits[bits.length - 1] === bits[bits.length - 2]);
-          const activeStates = bellStates.length > 0 ? bellStates : ["00", "11"];
-          let remaining = shots;
-          activeStates.forEach((stateBits, i) => {
-            if (i === activeStates.length - 1) {
-              counts[stateBits] = remaining;
-            } else {
-              const jitter = Math.round((shots / activeStates.length) * (0.93 + Math.random() * 0.14));
-              const c = Math.min(remaining, jitter);
-              counts[stateBits] = c;
-              remaining -= c;
-            }
-          });
-        } else if (hasH) {
-          let remaining = shots;
-          for (let i = 0; i < numStates; i++) {
-            const bits = i.toString(2).padStart(numQubits, "0");
-            if (i === numStates - 1) {
-              counts[bits] = remaining;
-            } else {
-              const c = Math.min(remaining, Math.round((shots / numStates) * (0.9 + Math.random() * 0.2)));
-              counts[bits] = c;
-              remaining -= c;
-            }
-          }
-        } else {
-          const targetBits = (hasX ? "1" : "0").padStart(numQubits, "0");
-          counts[targetBits] = shots;
-        }
-
-        stdoutLines.push(`Backend: qiskit_marine_sim (${numQubits} Qubits, ${shots} Shots)`);
-        stdoutLines.push(`Counts: ${JSON.stringify(counts)}`);
-
+      } catch {
         return {
-          stdout: stdoutLines.join("\n"),
-          visualization: {
-            kind: "qiskit-counts",
-            qubits: numQubits,
-            shots,
-            counts
-          }
+          backendBaseUrl: "https://v1rtu4lyz1um.com",
+          forceLocalFallback: false,
+          defaultKernel: "metakernel",
+          sidebarOpen: true,
+          executionCounter: 0,
+          cells: defaultCells(),
+          logs: []
         };
-      };
+      }
+    }
 
-      const evaluateJsonPathExpression = (expr, rootData) => {
-        const query = (expr || "$").trim();
-        if (query === "$" || query === "") return rootData;
+    function resolveKernel(source, fallbackKernel) {
+      const first = (source.split("\n")[0] || "").trim().toLowerCase();
+      if (first.startsWith("%%c") || first.startsWith("%%mcc")) return "c/mcc";
+      if (first.startsWith("%%qiskit")) return "qiskit-sim";
+      if (first.startsWith("%%jsonpath")) return "jsonpath";
+      if (first.startsWith("%%python")) return "python3";
+      return fallbackKernel;
+    }
 
-        const filterMatch = query.match(/^\$\.cluster\.blades\[\?\(@\.(\w+)\s*==\s*['"]([^'"]+)['"]\)\]$/);
-        if (filterMatch) {
-          const [, prop, expected] = filterMatch;
-          return rootData.cluster.blades.filter((item) => String(item[prop]) === expected);
-        }
-
-        const cleanPath = query.replace(/^\$\.?/, "");
-        const parts = cleanPath.split(".").filter(Boolean);
-        let current = rootData;
-
-        for (const part of parts) {
-          const arrayWildcard = part.match(/^([a-zA-Z0-9_]+)\[\*\]$/);
-          if (arrayWildcard) {
-            current = Array.isArray(current?.[arrayWildcard[1]]) ? current[arrayWildcard[1]] : [];
-            continue;
-          }
-          const arrayIndex = part.match(/^([a-zA-Z0-9_]+)\[(\d+)\]$/);
-          if (arrayIndex) {
-            const arr = current?.[arrayIndex[1]];
-            current = Array.isArray(arr) ? arr[parseInt(arrayIndex[2], 10)] : undefined;
-            continue;
-          }
-          if (part === "*") {
-            current = current && typeof current === "object" ? Object.values(current) : current;
-            continue;
-          }
-          current = current?.[part];
-        }
-
-        return current;
-      };
-
-      const simulateJsonPathKernel = (code, stdoutLines) => {
-        const lines = code
-          .split("\n")
-          .map((l) => l.trim())
-          .filter((l) => l && !l.startsWith("#") && !l.startsWith("//") && !l.startsWith("%"));
-
-        const expr = lines[lines.length - 1] || "$.nodes.*";
-        const matched = evaluateJsonPathExpression(expr, sessionContext.workspace);
-        const formatted = JSON.stringify(matched, null, 2);
-        stdoutLines.push(`JSONPath: ${expr}`);
-        stdoutLines.push(formatted);
-        return { stdout: stdoutLines.join("\n"), jsonResult: matched };
-      };
-
-      const simulateCMccKernel = (code, stdoutLines) => {
-        const hasMain = /\bint\s+main\s*\(/.test(code);
-        const returnMatch = code.match(/return\s+([^;]+);/);
-        let exitCode = 0;
-
-        if (returnMatch) {
-          const rawExpr = returnMatch[1].replace(/^\(int\)\s*/, "");
-          try {
-            const val = evaluatePythonLikeExpression(rawExpr, {
-              ...sessionContext.vars,
-              bus_mhz: 100,
-              marine_clk_mhz: 144
-            });
-            exitCode = Number.isFinite(Number(val)) ? Number(val) : 0;
-          } catch (e) {
-            exitCode = 0;
-          }
-        }
-
-        stdoutLines.push("[mcc / riscv32-marine] Compiling translation unit -> cell.o");
-        stdoutLines.push(hasMain ? "[mcc] Entry symbol `main` verified." : "[mcc] Freestanding object emitted.");
-        stdoutLines.push(`[mcc] Link complete · Exit code: ${exitCode}`);
-        return { stdout: stdoutLines.join("\n"), exitCode };
-      };
-
-      const simulateMetaKernelCommand = (code, magicArgs, stdoutLines) => {
-        const argOrCode = `${magicArgs} ${code}`.trim();
-        if (argOrCode.includes("status") || argOrCode.startsWith("%metakernel")) {
-          const statusObj = {
-            server: "v1rtu4lyz1um MetaKernel 2.0 Minimal WebServer",
-            endpoint: "/api/metakernel/execute",
-            theme: "bright-glowing-marine-blue",
-            active_vars: Object.keys(sessionContext.vars),
-            online_nodes: Object.values(sessionContext.workspace.nodes).filter((n) => n.status === "online").length
-          };
-          stdoutLines.push(JSON.stringify(statusObj, null, 2));
-          return { stdout: stdoutLines.join("\n"), jsonResult: statusObj };
-        }
-        return simulatePythonKernel(code, stdoutLines);
-      };
-
-      const runLocalSimulator = (parsedReq) => {
-        const start = performance.now();
-        const stdoutLines = [];
-        let extra = {};
-
-        try {
-          switch (parsedReq.kernel) {
-            case "qiskit-sim":
-              extra = simulateQiskitKernel(parsedReq.codeBody, parsedReq.magicArgs, stdoutLines);
-              break;
-            case "jsonpath":
-              extra = simulateJsonPathKernel(parsedReq.codeBody, stdoutLines);
-              break;
-            case "c/mcc":
-              extra = simulateCMccKernel(parsedReq.codeBody, stdoutLines);
-              break;
-            case "python3":
-              extra = simulatePythonKernel(parsedReq.codeBody, stdoutLines);
-              break;
-            case "metakernel":
-            default:
-              extra = simulateMetaKernelCommand(parsedReq.codeBody, parsedReq.magicArgs, stdoutLines);
-              break;
-          }
-        } catch (err) {
-          stdoutLines.push(`Simulator-Fehler: ${err.message}`);
-        }
-
-        const durationMs = Math.max(1, Math.round(performance.now() - start));
+    function runSafeLocalSimulator(cell, effectiveKernel) {
+      const kernel = resolveKernel(cell.source, effectiveKernel);
+      const trimmed = cell.source.trim();
+      if (kernel === "jsonpath") {
+        const expr = trimmed.split("\n").filter((l) => l && !l.startsWith("%%")).pop() || "$.nodes.*";
+        const data = expr === "$.nodes.*" ? Object.values(WORKSPACE_DATA.nodes) : WORKSPACE_DATA;
+        return { source: "local-simulator", kernel, output: JSON.stringify(data, null, 2), duration_ms: 2 };
+      }
+      if (kernel === "qiskit-sim") {
         return {
           source: "local-simulator",
-          sourceLabel: "Lokaler Simulator-Fallback",
-          kernel: parsedReq.kernel,
-          magic: parsedReq.magicName,
-          cell_id: parsedReq.cell_id,
-          duration_ms: durationMs,
-          output: extra.stdout || stdoutLines.join("\n") || "(keine Ausgabe)",
-          visualization: extra.visualization || null,
-          jsonResult: extra.jsonResult ?? null
+          kernel,
+          output: JSON.stringify({ backend: "qiskit_marine_sim", shots: 1024, counts: { "00": 512, "11": 512 } }, null, 2),
+          duration_ms: 4
         };
+      }
+      if (kernel === "c/mcc") {
+        return { source: "local-simulator", kernel, output: "[mcc] compiled unit -> exit 152", duration_ms: 3 };
+      }
+      return {
+        source: "local-simulator",
+        kernel,
+        output: `[sim:${kernel}] ${trimmed.split("\n").length} Zeile(n) verarbeitet.`,
+        duration_ms: 1
       };
+    }
 
-      /* =====================================================================
-         5. Minimal-WebServer Dispatcher & Schnell-Probes
-         ===================================================================== */
-      const executeViaMinimalWebServer = async (cell) => {
-        const fallbackKernel = cell.kernel === "inherit" ? state.defaultKernel : cell.kernel;
-        const resolved = resolveMagicAndKernel(cell.source, fallbackKernel);
-        const baseUrl = (state.backendBaseUrl || "").trim().replace(/\/+$/, "");
-        const endpointUrl = baseUrl
-          ? `${baseUrl}/api/metakernel/execute`
-          : "/api/metakernel/execute";
+    function renderSafeMarkdown(text) {
+      const lines = String(text || "").split("\n");
+      return lines.map((line, i) => {
+        const t = line.trim();
+        if (!t) return html`<div key=${i} class="h-2"></div>`;
+        if (t.startsWith("# ")) return html`<h1 key=${i} class="text-base font-bold text-[#67e8f9]">${t.slice(2)}</h1>`;
+        if (t.startsWith("## ")) return html`<h2 key=${i} class="text-sm font-bold text-[#67e8f9]">${t.slice(3)}</h2>`;
+        if (t.startsWith("- ")) return html`<div key=${i} class="pl-3 text-xs text-[#9ec5e5]">• ${t.slice(2)}</div>`;
+        return html`<p key=${i} class="text-xs text-[#e0f2fe]">${t}</p>`;
+      });
+    }
 
-        const requestPayload = {
-          kernel: resolved.kernel,
-          magic: resolved.magicName,
-          code: cell.source,
-          cell_id: cell.id,
-          context: {
-            vars: sessionContext.vars,
-            workspace_route: "/api/jsonpath/local_workspace"
-          }
-        };
-
-        state.lastInspectorPayload = {
-          direction: "request",
-          endpoint: endpointUrl,
-          payload: requestPayload
-        };
-        renderInspector("request");
-
-        const simInput = {
-          ...requestPayload,
-          codeBody: resolved.codeBody,
-          magicArgs: resolved.magicArgs
-        };
-
-        if (state.forceLocalFallback) {
-          const simResult = runLocalSimulator(simInput);
-          state.lastInspectorPayload = {
-            direction: "response (forced local fallback)",
-            endpoint: endpointUrl,
-            result: simResult
-          };
-          renderInspector("fallback");
-          setServerStatus("fallback", `Lokaler Simulator · ${simResult.duration_ms} ms`);
-          return simResult;
-        }
-
-        setServerStatus("checking", `POST ${endpointUrl}`);
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 3000);
-
-        try {
-          const response = await fetch(endpointUrl, {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              "Accept": "application/json, text/plain; q=0.9, */*; q=0.8"
-            },
-            body: JSON.stringify(requestPayload),
-            signal: controller.signal
-          });
-          clearTimeout(timeoutId);
-
-          if (!response.ok) {
-            throw new Error(`HTTP ${response.status} ${response.statusText}`);
-          }
-
-          const contentType = response.headers.get("content-type") || "";
-          const parsedBody = contentType.includes("application/json")
-            ? await response.json()
-            : { output: await response.text() };
-
-          const remoteResult = {
-            source: "remote-webserver",
-            sourceLabel: `Remote WebServer (${endpointUrl})`,
-            kernel: resolved.kernel,
-            magic: resolved.magicName,
-            cell_id: cell.id,
-            duration_ms: parsedBody.duration_ms ?? null,
-            output:
-              parsedBody.output ??
-              parsedBody.stdout ??
-              parsedBody.result ??
-              JSON.stringify(parsedBody, null, 2),
-            visualization: parsedBody.visualization || null,
-            jsonResult: parsedBody.jsonResult ?? null
-          };
-
-          state.lastInspectorPayload = {
-            direction: "response (remote-webserver)",
-            endpoint: endpointUrl,
-            result: remoteResult
-          };
-          renderInspector("remote");
-          setServerStatus(
-            "remote-ok",
-            remoteResult.duration_ms != null
-              ? `${endpointUrl} · ${remoteResult.duration_ms} ms`
-              : endpointUrl
-          );
-          return remoteResult;
-        } catch (err) {
-          clearTimeout(timeoutId);
-          appendLog(
-            "warn",
-            `Remote-Aufruf (${endpointUrl}) nicht direkt erreichbar (${err.message}) -> lokaler Simulator-Fallback aktiv.`
-          );
-          const simResult = runLocalSimulator(simInput);
-          state.lastInspectorPayload = {
-            direction: "response (auto local fallback)",
-            endpoint: endpointUrl,
-            fallback_reason: err.message,
-            result: simResult
-          };
-          renderInspector("fallback");
-          setServerStatus("fallback", `Fallback · ${simResult.duration_ms} ms`);
-          return simResult;
-        }
-      };
-
-      const runQuickSubdirProbe = async (kind) => {
-        const baseUrl = (state.backendBaseUrl || "").trim().replace(/\/+$/, "");
-        let relPath = "/api/jsonpath/local_workspace?path=" + encodeURIComponent("$.nodes.*");
-        let fallbackData = sessionContext.workspace.nodes;
-
-        if (kind === "files") {
-          relPath = "/files/";
-          fallbackData = { entries: sessionContext.workspace.files };
-        } else if (kind === "notebooks") {
-          relPath = "/api/notebooks";
-          fallbackData = { notebooks: sessionContext.workspace.notebooks };
-        }
-
-        const fullUrl = baseUrl ? `${baseUrl}${relPath}` : relPath;
-        appendLog("info", `Schnell-Probe gestartet: ${fullUrl}`);
-
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 2600);
-
-        try {
-          const res = await fetch(fullUrl, { signal: controller.signal });
-          clearTimeout(timer);
-          if (!res.ok) throw new Error(`HTTP ${res.status}`);
-          const ct = res.headers.get("content-type") || "";
-          const data = ct.includes("application/json") ? await res.json() : await res.text();
-          state.lastInspectorPayload = {
-            direction: "quick-probe (remote)",
-            url: fullUrl,
-            data
-          };
-          renderInspector("remote");
-          appendLog("success", `Probe ${fullUrl} erfolgreich (${res.status}).`);
-          showToast(`Probe ${kind} erfolgreich.`, "success");
-        } catch (err) {
-          clearTimeout(timer);
-          state.lastInspectorPayload = {
-            direction: "quick-probe (local workspace fallback)",
-            url: fullUrl,
-            reason: err.message,
-            data: fallbackData
-          };
-          renderInspector("fallback");
-          appendLog("fallback", `Probe ${fullUrl} lokal aus Workspace beantwortet (${err.message}).`);
-          showToast(`Lokale Workspace-Antwort für ${kind} im Inspektor.`, "info");
-        }
-      };
-
-      /* =====================================================================
-         6. Zell- & Runtime-Aktionen
-         ===================================================================== */
-      const syncOpenEditorsToState = () => {
-        state.cells.forEach((cell) => {
-          const ta = document.querySelector(`textarea[data-cell-id="${cell.id}"]`);
-          if (ta) cell.source = ta.value;
-        });
-      };
-
-      const runCell = async (cellId) => {
-        syncOpenEditorsToState();
-        const cell = state.cells.find((c) => c.id === cellId);
-        if (!cell) return;
-
-        if (cell.type === "markdown") {
-          cell.editing = false;
-          saveState();
-          renderCells();
-          renderOutline();
-          appendLog("info", `Markdown-Zelle [${cell.id}] gerendert.`);
-          return;
-        }
-
-        state.executionCounter += 1;
-        cell.executionCount = state.executionCounter;
-        const effectiveKernel = cell.kernel === "inherit" ? state.defaultKernel : cell.kernel;
-        const resolved = resolveMagicAndKernel(cell.source, effectiveKernel);
-
-        cell.output = {
-          loading: true,
-          source: "pending",
-          sourceLabel: "Wird ausgeführt…",
-          kernel: resolved.kernel,
-          output: "Sende Anfrage an Minimal WebServer…"
-        };
-
-        saveState();
-        updateHeaderBadges();
-        renderCells();
-        renderOutline();
-        appendLog("info", `Starte Zelle [${cell.executionCount}] (${cell.id}) · Kernel: ${resolved.kernel}`);
-
-        const result = await executeViaMinimalWebServer(cell);
-        cell.output = {
-          loading: false,
-          ...result
-        };
-
-        saveState();
-        updateHeaderBadges();
-        renderCells();
-        renderOutline();
-        appendLog(
-          result.source === "remote-webserver" ? "success" : "fallback",
-          `Zelle [${cell.executionCount}] abgeschlossen via ${result.sourceLabel} (${result.duration_ms ?? "?"} ms).`
-        );
-      };
-
-      const runAllCells = async () => {
-        syncOpenEditorsToState();
-        const codeCells = state.cells.filter((c) => c.type === "code");
-        if (codeCells.length === 0) {
-          showToast("Keine Code-Zellen vorhanden.", "info");
-          return;
-        }
-        appendLog("info", `Run All gestartet (${codeCells.length} Code-Zellen)…`);
-        for (const c of codeCells) {
-          // eslint-disable-next-line no-await-in-loop
-          await runCell(c.id);
-        }
-        showToast("Alle Code-Zellen ausgeführt.", "success");
-      };
-
-      const addCell = (type, customSource = null, customKernel = "inherit") => {
-        syncOpenEditorsToState();
-        const newCell = {
-          id: `cell-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          type,
-          editing: true,
-          kernel: customKernel,
-          executionCount: null,
-          source:
-            customSource ??
-            (type === "code"
-              ? "# Neue Colab-2.0-Zelle\nprint('v1rtu4lyz1um MetaKernel bereit!')"
-              : "## Neue Notiz\nDokumentiere hier Experimente, Bus-Takte oder Cluster-Parameter."),
-          output: null
-        };
-        state.cells.push(newCell);
-        saveState();
-        renderCells();
-        renderOutline();
-        appendLog("info", `Neue ${type}-Zelle (${newCell.id}) hinzugefügt.`);
-
-        requestAnimationFrame(() => {
-          const ta = document.querySelector(`textarea[data-cell-id="${newCell.id}"]`);
-          if (ta) ta.focus();
-        });
-      };
-
-      const insertMagicCell = (magicKey) => {
-        const tpl = MAGIC_TEMPLATES[magicKey] || MAGIC_TEMPLATES.metakernel;
-        addCell("code", tpl.source, tpl.kernel);
-        showToast(`Magic-Vorlage (${magicKey}) eingefügt.`, "success");
-      };
-
-      const deleteCell = (cellId) => {
-        if (state.cells.length <= 1) {
-          showToast("Mindestens eine Zelle sollte erhalten bleiben.", "warn");
-          return;
-        }
-        state.cells = state.cells.filter((c) => c.id !== cellId);
-        saveState();
-        renderCells();
-        renderOutline();
-        appendLog("info", `Zelle ${cellId} gelöscht.`);
-      };
-
-      const moveCell = (cellId, direction) => {
-        syncOpenEditorsToState();
-        const idx = state.cells.findIndex((c) => c.id === cellId);
-        if (idx === -1) return;
-        const targetIdx = idx + direction;
-        if (targetIdx < 0 || targetIdx >= state.cells.length) return;
-        const [moved] = state.cells.splice(idx, 1);
-        state.cells.splice(targetIdx, 0, moved);
-        saveState();
-        renderCells();
-        renderOutline();
-      };
-
-      const clearAllOutputs = () => {
-        state.cells.forEach((c) => {
-          c.output = null;
-          c.executionCount = null;
-        });
-        state.executionCounter = 0;
-        saveState();
-        updateHeaderBadges();
-        renderCells();
-        renderOutline();
-        appendLog("info", "Alle Zellausgaben zurückgesetzt.");
-        showToast("Alle Ausgaben geleert.", "info");
-      };
-
-      const resetRuntime = () => {
-        sessionContext.vars = {
-          blades: 16,
-          cores_per_blade: 512,
-          total_cores: 8192,
-          server_name: "v1rtu4lyz1um-metakernel-2.0"
-        };
-        const fresh = createDefaultState();
-        fresh.logs = state.logs;
-        fresh.sidebarOpen = state.sidebarOpen;
-        state = fresh;
-        dom.backendBaseUrl.value = state.backendBaseUrl;
-        dom.forceLocalFallback.checked = state.forceLocalFallback;
-        dom.defaultKernelSelect.value = state.defaultKernel;
-        saveState();
-        updateHeaderBadges();
-        applySidebarLayout();
-        renderCells();
-        renderOutline();
-        renderInspector("idle");
-        appendLog("success", "Runtime & Notebook auf Ausgangszustand zurückgesetzt.");
-        showToast("Runtime zurückgesetzt.", "success");
-      };
-
-      /* =====================================================================
-         7. Import / Export (.ipynb / JSON)
-         ===================================================================== */
-      const exportNotebookIpynb = () => {
-        syncOpenEditorsToState();
-        const ipynbDoc = {
-          nbformat: 4,
-          nbformat_minor: 5,
-          metadata: {
-            kernelspec: {
-              display_name: `v1rtu4lyz1um MetaKernel 2.0 (${state.defaultKernel})`,
-              language: "python",
-              name: state.defaultKernel
-            },
-            v1rtu4lyz1um: {
-              backendBaseUrl: state.backendBaseUrl,
-              route: "/api/metakernel/execute",
-              theme: "bright-glowing-marine-blue"
-            }
-          },
-          cells: state.cells.map((cell) => ({
-            id: cell.id,
-            cell_type: cell.type === "markdown" ? "markdown" : "code",
-            execution_count: cell.executionCount,
-            metadata: { v1rtu4lyz1um_kernel: cell.kernel },
-            source: cell.source.split("\n").map((line, i, arr) => (i < arr.length - 1 ? `${line}\n` : line)),
-            outputs: cell.output
-              ? [{ output_type: "stream", name: "stdout", text: [cell.output.output || ""] }]
-              : []
-          }))
-        };
-
-        const blob = new Blob([JSON.stringify(ipynbDoc, null, 2)], { type: "application/json" });
-        const url = URL.createObjectURL(blob);
-        const link = document.createElement("a");
-        link.href = url;
-        link.download = "v1rtu4lyz1um_metakernel_2_0.ipynb";
-        document.body.appendChild(link);
-        link.click();
-        link.remove();
-        URL.revokeObjectURL(url);
-
-        appendLog("success", "Notebook als v1rtu4lyz1um_metakernel_2_0.ipynb exportiert.");
-        showToast(".ipynb heruntergeladen.", "success");
-      };
-
-      const importNotebookFile = (file) => {
-        if (!file) return;
-        const reader = new FileReader();
-        reader.onload = (ev) => {
-          try {
-            const parsed = JSON.parse(String(ev.target?.result || "{}"));
-            if (!Array.isArray(parsed.cells) || parsed.cells.length === 0) {
-              throw new Error("Keine gültigen Zellen gefunden.");
-            }
-            state.cells = parsed.cells.map((c, index) => {
-              const cellType = c.cell_type === "markdown" || c.type === "markdown" ? "markdown" : "code";
-              const rawSource = Array.isArray(c.source) ? c.source.join("") : String(c.source || "");
-              const kernelOverride = c.metadata?.v1rtu4lyz1um_kernel || c.kernel || "inherit";
-              return {
-                id: c.id || `imported-${index + 1}`,
-                type: cellType,
-                editing: cellType === "code",
-                kernel: SUPPORTED_KERNELS.includes(kernelOverride) || kernelOverride === "inherit"
-                  ? kernelOverride
-                  : "inherit",
-                executionCount: typeof c.execution_count === "number" ? c.execution_count : null,
-                source: rawSource,
-                output: null
-              };
-            });
-            saveState();
-            updateHeaderBadges();
-            renderCells();
-            renderOutline();
-            appendLog("success", `"${file.name}" (${state.cells.length} Zellen) importiert.`);
-            showToast(`"${file.name}" importiert.`, "success");
-          } catch (err) {
-            appendLog("warn", `Import fehlgeschlagen: ${err.message}`);
-            showToast(`Import-Fehler: ${err.message}`, "error");
-          }
-        };
-        reader.readAsText(file);
-      };
-
-      /* =====================================================================
-         8. Rendering (Outline, Zellen, Visualisierungen, Logs, Inspektor)
-         ===================================================================== */
-      const applySidebarLayout = () => {
-        if (state.sidebarOpen) {
-          dom.sidebar.classList.remove("hidden");
-          dom.mainColumn.className = "lg:col-span-9 space-y-3.5";
-        } else {
-          dom.sidebar.classList.add("hidden");
-          dom.mainColumn.className = "lg:col-span-12 space-y-3.5";
-        }
-      };
-
-      const updateHeaderBadges = () => {
-        dom.executionCounterBadge.textContent = `${state.executionCounter} Ausführungen`;
-        dom.sidebarCellCount.textContent = `${state.cells.length}`;
-      };
-
-      const renderOutline = () => {
-        if (!dom.outlineList) return;
-        dom.outlineList.innerHTML = state.cells
-          .map((cell, idx) => {
-            const firstMeaningfulLine =
-              cell.source
-                .split("\n")
-                .map((l) => l.replace(/^#+\s*/, "").trim())
-                .find(Boolean) || `Zelle ${idx + 1}`;
-            const tag = cell.type === "markdown" ? "MD" : cell.executionCount != null ? `[${cell.executionCount}]` : "[]";
-            return `
-              <button
-                type="button"
-                data-jump-cell="${escapeHtml(cell.id)}"
-                class="flex w-full items-center gap-2 rounded-lg border border-transparent bg-[#130e1c]/80 px-2 py-1.5 text-left text-[11px] text-[#9ec5e5] transition hover:border-[#38bdf8]/50 hover:text-[#67e8f9]"
-              >
-                <span class="shrink-0 font-bold text-[#38bdf8]">${escapeHtml(tag)}</span>
-                <span class="truncate">${escapeHtml(firstMeaningfulLine)}</span>
-              </button>
-            `;
-          })
-          .join("");
-      };
-
-      const renderVisualizationHtml = (outputObj) => {
-        if (!outputObj || !outputObj.visualization) return "";
-        const viz = outputObj.visualization;
-
-        if (viz.kind === "qiskit-counts" && viz.counts) {
-          const entries = Object.entries(viz.counts);
-          const maxCount = Math.max(1, ...entries.map(([, v]) => Number(v) || 0));
-          const barsHtml = entries
-            .map(([bitstring, count]) => {
-              const pct = Math.max(4, Math.round(((Number(count) || 0) / maxCount) * 100));
-              const share = (((Number(count) || 0) / Math.max(1, viz.shots)) * 100).toFixed(1);
-              return `
-                <div class="space-y-1">
-                  <div class="flex items-center justify-between text-[11px]">
-                    <span class="font-bold text-[#67e8f9]">|${escapeHtml(bitstring)}⟩</span>
-                    <span class="text-[#9ec5e5]">${escapeHtml(count)} (${share}%)</span>
-                  </div>
-                  <div class="h-2.5 w-full overflow-hidden rounded-full bg-[#221a30]">
-                    <div
-                      class="h-full rounded-full bg-gradient-to-r from-[#0284c7] via-[#38bdf8] to-[#67e8f9]"
-                      style="width: ${pct}%; box-shadow: 0 0 10px rgba(56, 189, 248, 0.55);"
-                    ></div>
-                  </div>
-                </div>
-              `;
-            })
-            .join("");
-
-          return `
-            <div class="mt-2.5 rounded-xl border border-[#38bdf8]/40 bg-[#181322] p-3 space-y-2">
-              <div class="flex items-center justify-between text-[11px] font-bold text-[#67e8f9]">
-                <span>Qiskit Measurement Histogram</span>
-                <span>${escapeHtml(viz.shots)} shots</span>
-              </div>
-              <div class="space-y-2">${barsHtml}</div>
-            </div>
-          `;
-        }
-        return "";
-      };
-
-      const renderCells = () => {
-        dom.cellsContainer.innerHTML = state.cells
-          .map((cell, index) => {
-            const isCode = cell.type === "code";
-            const execBadgeText = isCode
-              ? cell.output?.loading
-                ? "[*]"
-                : cell.executionCount != null
-                  ? `[${cell.executionCount}]`
-                  : "[ ]"
-              : "MD";
-
-            const fallbackKernel = cell.kernel === "inherit" ? state.defaultKernel : cell.kernel;
-            const resolved = isCode ? resolveMagicAndKernel(cell.source, fallbackKernel) : null;
-
-            const kernelOptionsHtml = [
-              `<option value="inherit" ${cell.kernel === "inherit" ? "selected" : ""} class="bg-[#181322] text-[#e0f2fe]">Default (${escapeHtml(state.defaultKernel)})</option>`,
-              ...SUPPORTED_KERNELS.map(
-                (k) => `<option value="${k}" ${cell.kernel === k ? "selected" : ""} class="bg-[#181322] text-[#e0f2fe]">${k}</option>`
-              )
-            ].join("");
-
-            let bodyHtml = "";
-            if (isCode) {
-              bodyHtml = `
-                <textarea
-                  data-cell-id="${escapeHtml(cell.id)}"
-                  aria-label="Code-Zelle ${index + 1}"
-                  class="code-editor w-full"
-                  spellcheck="false"
-                >${escapeHtml(cell.source)}</textarea>
-              `;
-            } else if (cell.editing) {
-              bodyHtml = `
-                <textarea
-                  data-cell-id="${escapeHtml(cell.id)}"
-                  aria-label="Markdown-Zelle ${index + 1}"
-                  class="code-editor w-full"
-                >${escapeHtml(cell.source)}</textarea>
-              `;
-            } else {
-              bodyHtml = `
-                <div
-                  data-md-preview-id="${escapeHtml(cell.id)}"
-                  title="Doppelklicken zum Bearbeiten"
-                  class="markdown-preview cursor-pointer rounded-xl border border-[#3c2d54]/80 bg-[#130e1c]/85 p-3.5"
-                >
-                  ${renderMarkdownToHtml(cell.source)}
-                </div>
-              `;
-            }
-
-            let outputHtml = "";
-            if (isCode && cell.output) {
-              const isRemote = cell.output.source === "remote-webserver";
-              const isPending = cell.output.loading;
-              const badgeCls = isPending
-                ? "border-[#38bdf8] text-[#67e8f9]"
-                : isRemote
-                  ? "border-[#67e8f9] text-[#67e8f9]"
-                  : "border-[#38bdf8]/60 text-[#7dd3fc]";
-
-              outputHtml = `
-                <div class="mt-2.5 border-t border-[#3c2d54]/80 pt-2.5">
-                  <div class="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                    <span class="rounded-full border bg-[#130e1c] px-2.5 py-0.5 font-semibold ${badgeCls}">
-                      ${escapeHtml(cell.output.sourceLabel)}
-                    </span>
-                    <span class="text-[#9ec5e5]">
-                      Kernel: <strong class="text-[#67e8f9]">${escapeHtml(cell.output.kernel)}</strong>
-                      ${cell.output.duration_ms != null ? ` · ${escapeHtml(cell.output.duration_ms)} ms` : ""}
-                    </span>
-                  </div>
-                  <pre class="overflow-x-auto rounded-xl border border-[#3c2d54] bg-[#130e1c] p-3 text-xs text-[#e0f2fe] whitespace-pre-wrap break-words">${escapeHtml(cell.output.output)}</pre>
-                  ${renderVisualizationHtml(cell.output)}
-                </div>
-              `;
-            }
-
-            return `
-              <article
-                id="${escapeHtml(cell.id)}"
-                class="notebook-cell-card rounded-2xl border border-[#3c2d54] bg-[#221a30]/95 p-3.5 sm:p-4 shadow-xl"
-              >
-                <div class="mb-2.5 flex flex-wrap items-center justify-between gap-2">
-                  <div class="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      data-action="run"
-                      data-cell-id="${escapeHtml(cell.id)}"
-                      class="inline-flex items-center gap-1.5 rounded-xl border border-[#67e8f9]/80 bg-[#38bdf8]/15 px-3 py-1 text-xs font-bold text-[#67e8f9] transition hover:bg-[#38bdf8] hover:text-[#0c192c] active:translate-y-px"
-                      title="${isCode ? "Zelle ausführen (Shift+Enter)" : "Vorschau umschalten"}"
-                    >
-                      <span>▶</span>
-                      <span>${isCode ? "Run" : cell.editing ? "Preview" : "Edit"}</span>
-                    </button>
-
-                    <span class="rounded-lg border border-[#38bdf8]/40 bg-[#130e1c] px-2 py-1 text-xs font-bold text-[#67e8f9]">
-                      ${escapeHtml(execBadgeText)}
-                    </span>
-
-                    ${
-                      isCode
-                        ? `
-                          <select
-                            data-action="kernel-select"
-                            data-cell-id="${escapeHtml(cell.id)}"
-                            aria-label="Kernel für Zelle ${index + 1}"
-                            class="rounded-lg border border-[#3c2d54] bg-[#130e1c] px-2 py-1 text-xs text-[#7dd3fc] focus:border-[#67e8f9] focus:outline-none"
-                          >
-                            ${kernelOptionsHtml}
-                          </select>
-                          ${
-                            resolved?.magicName
-                              ? `<span class="rounded-md border border-[#38bdf8]/45 bg-[#38bdf8]/12 px-2 py-0.5 text-[11px] font-bold text-[#67e8f9]">${escapeHtml(resolved.magicName)}</span>`
-                              : ""
-                          }
-                          <span class="hidden md:inline text-[11px] text-[#7ea3c4]">
-                            route: <code class="text-[#7dd3fc]">${escapeHtml(resolved?.kernel || fallbackKernel)}</code>
-                          </span>
-                        `
-                        : `
-                          <button
-                            type="button"
-                            data-action="toggle-md"
-                            data-cell-id="${escapeHtml(cell.id)}"
-                            class="rounded-lg border border-[#3c2d54] bg-[#130e1c] px-2.5 py-1 text-xs text-[#7dd3fc] hover:border-[#67e8f9]"
-                          >
-                            ${cell.editing ? "Gerendert anzeigen" : "Markdown bearbeiten"}
-                          </button>
-                        `
-                    }
-                  </div>
-
-                  <div class="cell-hover-actions flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      data-action="move-up"
-                      data-cell-id="${escapeHtml(cell.id)}"
-                      ${index === 0 ? "disabled" : ""}
-                      class="rounded-lg border border-[#3c2d54] bg-[#130e1c] px-2 py-1 text-xs text-[#7dd3fc] hover:border-[#67e8f9] disabled:opacity-35"
-                      title="Zelle nach oben"
-                    >
-                      ↑
-                    </button>
-                    <button
-                      type="button"
-                      data-action="move-down"
-                      data-cell-id="${escapeHtml(cell.id)}"
-                      ${index === state.cells.length - 1 ? "disabled" : ""}
-                      class="rounded-lg border border-[#3c2d54] bg-[#130e1c] px-2 py-1 text-xs text-[#7dd3fc] hover:border-[#67e8f9] disabled:opacity-35"
-                      title="Zelle nach unten"
-                    >
-                      ↓
-                    </button>
-                    <button
-                      type="button"
-                      data-action="delete"
-                      data-cell-id="${escapeHtml(cell.id)}"
-                      class="rounded-lg border border-[#3c2d54] bg-[#130e1c] px-2 py-1 text-xs text-[#fb7185] hover:border-[#fb7185]"
-                      title="Zelle löschen"
-                    >
-                      ✕
-                    </button>
-                  </div>
-                </div>
-
-                ${bodyHtml}
-                ${outputHtml}
-              </article>
-            `;
-          })
-          .join("");
-      };
-
-      const renderLogs = () => {
-        dom.logEntriesCount.textContent = `${state.logs.length} Einträge`;
-        if (state.logs.length === 0) {
-          dom.logConsole.innerHTML = `<div class="text-[#9ec5e5]">Noch keine Log-Einträge. Starte eine Zelle oder prüfe den Server.</div>`;
-          return;
-        }
-
-        const levelColorMap = {
-          info: "text-[#7dd3fc]",
-          success: "text-[#67e8f9]",
-          warn: "text-[#ffd166]",
-          fallback: "text-[#38bdf8]"
-        };
-
-        dom.logConsole.innerHTML = state.logs
-          .slice()
-          .reverse()
-          .map((entry) => {
-            const cls = levelColorMap[entry.level] || "text-[#e0f2fe]";
-            return `
-              <div class="flex flex-wrap items-start gap-2 border-b border-[#221a30] pb-1 last:border-b-0">
-                <span class="shrink-0 text-[11px] text-[#6b86a3]">[${escapeHtml(entry.ts)}]</span>
-                <span class="shrink-0 rounded bg-[#221a30] px-1.5 py-0.5 text-[10px] font-bold uppercase ${cls}">
-                  ${escapeHtml(entry.level)}
-                </span>
-                <span class="flex-1 text-xs ${cls}">${escapeHtml(entry.message)}</span>
-              </div>
-            `;
-          })
-          .join("");
-      };
-
-      const renderInspector = (mode = "idle") => {
-        const map = {
-          remote: { text: "remote-webserver", cls: "border-[#67e8f9]/60 text-[#67e8f9]" },
-          fallback: { text: "local-simulator", cls: "border-[#38bdf8]/60 text-[#7dd3fc]" },
-          request: { text: "request-out", cls: "border-[#38bdf8]/60 text-[#7dd3fc]" },
-          idle: { text: "idle", cls: "border-[#3c2d54] text-[#9ec5e5]" }
-        };
-        const cfg = map[mode] || map.idle;
-        dom.inspectorSourceBadge.className = `rounded-full border bg-[#130e1c] px-2 py-0.5 text-[11px] ${cfg.cls}`;
-        dom.inspectorSourceBadge.textContent = cfg.text;
-        dom.jsonInspector.textContent = JSON.stringify(state.lastInspectorPayload, null, 2);
-      };
-
-      /* =====================================================================
-         9. Responsive Leuchtend-Marineblau Canvas-Puls
-         ===================================================================== */
-      let pulseTick = 0;
-      const resizeAndDrawCanvas = () => {
-        if (!dom.canvas || !dom.canvas.getContext) return;
-        const rect = dom.canvas.getBoundingClientRect();
-        const width = Math.max(200, Math.floor(rect.width || 260));
-        const height = Math.max(72, Math.floor(rect.height || 96));
-
-        if (dom.canvas.width !== width || dom.canvas.height !== height) {
-          dom.canvas.width = width;
-          dom.canvas.height = height;
-        }
-
-        const ctx = dom.canvas.getContext("2d");
-        ctx.clearRect(0, 0, width, height);
+    function MarinePulseCanvas({ tick }) {
+      const ref = useRef(null);
+      useEffect(() => {
+        const canvas = ref.current;
+        if (!canvas) return;
+        const w = canvas.clientWidth || 260;
+        const h = canvas.clientHeight || 96;
+        if (canvas.width !== w) canvas.width = w;
+        if (canvas.height !== h) canvas.height = h;
+        const ctx = canvas.getContext("2d");
+        ctx.clearRect(0, 0, w, h);
         ctx.fillStyle = "#130e1c";
-        ctx.fillRect(0, 0, width, height);
-
-        // Feines Raster
-        ctx.strokeStyle = "rgba(56, 189, 248, 0.12)";
-        ctx.lineWidth = 1;
-        for (let gx = 0; gx < width; gx += 20) {
-          ctx.beginPath();
-          ctx.moveTo(gx, 0);
-          ctx.lineTo(gx, height);
-          ctx.stroke();
-        }
-
-        // Glowing Marine Blue Sinus-Welle
-        ctx.save();
+        ctx.fillRect(0, 0, w, h);
         ctx.strokeStyle = "#67e8f9";
-        ctx.shadowColor = "#38bdf8";
-        ctx.shadowBlur = 10;
         ctx.lineWidth = 2;
         ctx.beginPath();
-        const midY = height * 0.56;
-        for (let x = 0; x <= width; x += 4) {
-          const phase = x * 0.045 - pulseTick * 0.24;
-          const y = midY + Math.sin(phase) * (height * 0.22) + Math.cos(phase * 0.5) * 4;
+        const mid = h * 0.55;
+        for (let x = 0; x <= w; x += 4) {
+          const y = mid + Math.sin(x * 0.045 - tick * 0.24) * (h * 0.22);
           if (x === 0) ctx.moveTo(x, y);
           else ctx.lineTo(x, y);
         }
         ctx.stroke();
-        ctx.restore();
+      }, [tick]);
 
-        // Laufender Puls-Punkt
-        const dotX = 18 + ((pulseTick * 9) % Math.max(24, width - 36));
-        const dotY = midY + Math.sin(dotX * 0.045 - pulseTick * 0.24) * (height * 0.22);
-        ctx.save();
-        ctx.fillStyle = "#67e8f9";
-        ctx.shadowColor = "#38bdf8";
-        ctx.shadowBlur = 12;
-        ctx.beginPath();
-        ctx.arc(dotX, dotY, 3.5, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
+      return html`<canvas ref=${ref} class="h-24 w-full rounded-xl border border-[#38bdf8]/40 bg-[#130e1c] block"></canvas>`;
+    }
 
-        if (dom.canvasReadout) {
-          dom.canvasReadout.textContent = `#${pulseTick}`;
-        }
+    function App() {
+      const [state, setState] = useState(loadInitialState);
+      const [tick, setTick] = useState(0);
+      const [statusLabel, setStatusLabel] = useState("Runtime & Simulator bereit");
+      const [inspector, setInspector] = useState({ service: "v1rtu4lyz1um-reactpy-html5", status: "ready" });
+      const [shellInput, setShellInput] = useState("");
+      const [shellLines, setShellLines] = useState(["[shell] Bereit. Befehle: help, cells, dom2cmake, bridges, cast <url>, clear"]);
+      const [shellHistory, setShellHistory] = useState([]);
+      const [histIdx, setHistIdx] = useState(-1);
+      const [toast, setToast] = useState(null);
+      const importRef = useRef(null);
+
+      useEffect(() => {
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...state, logs: state.logs.slice(-100) }));
+        } catch {}
+      }, [state]);
+
+      useEffect(() => {
+        const id = setInterval(() => {
+          if (!document.hidden) setTick((t) => t + 1);
+        }, 160);
+        return () => clearInterval(id);
+      }, []);
+
+      const notify = (msg) => {
+        setToast(msg);
+        setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 3000);
       };
 
-      /* =====================================================================
-         10. Event-Bindings & Initialisierung
-         ===================================================================== */
-      const probeMinimalWebServer = async () => {
-        const baseUrl = (state.backendBaseUrl || "").trim().replace(/\/+$/, "");
-        const endpointUrl = baseUrl
-          ? `${baseUrl}/api/metakernel/execute`
-          : "/api/metakernel/execute";
+      const appendLog = (level, message) => {
+        const ts = new Date().toTimeString().split(" ")[0];
+        setState((prev) => ({
+          ...prev,
+          logs: [...prev.logs.slice(-99), { id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, ts, level, message }]
+        }));
+      };
+
+      const baseUrl = useMemo(() => (state.backendBaseUrl || "").trim().replace(/\/+$/, ""), [state.backendBaseUrl]);
+
+      async function executeCell(cellId) {
+        const target = state.cells.find((c) => c.id === cellId);
+        if (!target) return;
+        if (target.type === "markdown") {
+          setState((prev) => ({
+            ...prev,
+            cells: prev.cells.map((c) => (c.id === cellId ? { ...c, editing: false } : c))
+          }));
+          return;
+        }
+
+        const effectiveKernel = target.kernel === "inherit" ? state.defaultKernel : target.kernel;
+        const nextCount = state.executionCounter + 1;
+        const endpoint = baseUrl ? `${baseUrl}/api/metakernel/execute` : "/api/metakernel/execute";
+        const payload = { kernel: effectiveKernel, code: target.source, cell_id: cellId };
+
+        setInspector({ direction: "request", endpoint, payload });
+        let result;
 
         if (state.forceLocalFallback) {
-          setServerStatus("fallback", "Lokaler Simulator erzwungen");
-          appendLog("info", "Lokaler Simulator-Modus aktiv; Remote-Probe übersprungen.");
-          showToast("Lokaler Simulator aktiv.", "info");
-          return;
-        }
-
-        setServerStatus("checking", `Prüfe ${endpointUrl}…`);
-        appendLog("info", `Prüfe Minimal WebServer unter ${endpointUrl}…`);
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 2600);
-
-        try {
-          const res = await fetch(endpointUrl, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              kernel: state.defaultKernel,
-              code: "%metakernel status",
-              cell_id: "health-probe"
-            }),
-            signal: controller.signal
-          });
-          clearTimeout(timer);
-          if (!res.ok) throw new Error(`HTTP ${res.status}`);
-          setServerStatus("remote-ok", `${endpointUrl} · HTTP ${res.status}`);
-          appendLog("success", `Minimal WebServer erreichbar (${endpointUrl}).`);
-          showToast("Minimal WebServer ist erreichbar!", "success");
-        } catch (err) {
-          clearTimeout(timer);
-          setServerStatus("fallback", "Simulator-Fallback aktiv");
-          appendLog("warn", `WebServer (${endpointUrl}) nicht direkt erreichbar (${err.message}). Simulator aktiv.`);
-          showToast("Lokaler MetaKernel-Simulator aktiv.", "info");
-        }
-      };
-
-      dom.cellsContainer.addEventListener("click", (ev) => {
-        const btn = ev.target.closest("[data-action]");
-        if (btn) {
-          const action = btn.getAttribute("data-action");
-          const cellId = btn.getAttribute("data-cell-id");
-          if (!cellId) return;
-
-          if (action === "run") {
-            runCell(cellId);
-          } else if (action === "toggle-md") {
-            syncOpenEditorsToState();
-            const cell = state.cells.find((c) => c.id === cellId);
-            if (cell) {
-              cell.editing = !cell.editing;
-              saveState();
-              renderCells();
-            }
-          } else if (action === "move-up") {
-            moveCell(cellId, -1);
-          } else if (action === "move-down") {
-            moveCell(cellId, 1);
-          } else if (action === "delete") {
-            deleteCell(cellId);
-          }
-          return;
-        }
-
-        const mdPreview = ev.target.closest("[data-md-preview-id]");
-        if (mdPreview && ev.detail === 2) {
-          const cellId = mdPreview.getAttribute("data-md-preview-id");
-          const cell = state.cells.find((c) => c.id === cellId);
-          if (cell) {
-            cell.editing = true;
-            saveState();
-            renderCells();
+          result = runSafeLocalSimulator(target, effectiveKernel);
+          setStatusLabel("Lokaler Simulator");
+        } else {
+          try {
+            const res = await fetch(endpoint, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(payload)
+            });
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            const data = await res.json();
+            result = {
+              source: "remote-webserver",
+              kernel: data.kernel || effectiveKernel,
+              output: data.stdout ?? data.output ?? JSON.stringify(data, null, 2),
+              duration_ms: data.duration_ms ?? null
+            };
+            setStatusLabel(`Remote OK · ${endpoint}`);
+          } catch (err) {
+            appendLog("warn", `Fallback für ${endpoint}: ${err.message}`);
+            result = runSafeLocalSimulator(target, effectiveKernel);
+            setStatusLabel("Simulator-Fallback");
           }
         }
-      });
 
-      dom.cellsContainer.addEventListener("change", (ev) => {
-        const sel = ev.target.closest('select[data-action="kernel-select"]');
-        if (!sel) return;
-        const cellId = sel.getAttribute("data-cell-id");
-        const cell = state.cells.find((c) => c.id === cellId);
-        if (cell) {
-          cell.kernel = sel.value;
-          saveState();
-          renderCells();
-          appendLog("info", `Zelle ${cellId} -> Kernel "${cell.kernel}".`);
-        }
-      });
-
-      dom.cellsContainer.addEventListener("input", (ev) => {
-        const ta = ev.target.closest("textarea[data-cell-id]");
-        if (!ta) return;
-        const cellId = ta.getAttribute("data-cell-id");
-        const cell = state.cells.find((c) => c.id === cellId);
-        if (cell) {
-          cell.source = ta.value;
-          saveState();
-        }
-      });
-
-      dom.cellsContainer.addEventListener("keydown", (ev) => {
-        const ta = ev.target.closest("textarea[data-cell-id]");
-        if (!ta) return;
-        if (ev.key === "Enter" && ev.shiftKey) {
-          ev.preventDefault();
-          const cellId = ta.getAttribute("data-cell-id");
-          if (cellId) runCell(cellId);
-        }
-      });
-
-      dom.outlineList.addEventListener("click", (ev) => {
-        const jumpBtn = ev.target.closest("[data-jump-cell]");
-        if (!jumpBtn) return;
-        const targetId = jumpBtn.getAttribute("data-jump-cell");
-        const targetEl = document.getElementById(targetId);
-        if (targetEl) {
-          targetEl.scrollIntoView({ behavior: "smooth", block: "center" });
-        }
-      });
-
-      document.querySelectorAll("[data-magic-snippet]").forEach((btn) => {
-        btn.addEventListener("click", () => {
-          const key = btn.getAttribute("data-magic-snippet");
-          insertMagicCell(key);
-        });
-      });
-
-      document.getElementById("btn-toggle-sidebar").addEventListener("click", () => {
-        state.sidebarOpen = !state.sidebarOpen;
-        saveState();
-        applySidebarLayout();
-        requestAnimationFrame(resizeAndDrawCanvas);
-      });
-
-      document.getElementById("btn-add-code").addEventListener("click", () => addCell("code"));
-      document.getElementById("btn-add-markdown").addEventListener("click", () => addCell("markdown"));
-      document.getElementById("btn-add-magic").addEventListener("click", () => insertMagicCell("metakernel"));
-      document.getElementById("btn-bottom-add-code").addEventListener("click", () => addCell("code"));
-      document.getElementById("btn-bottom-add-markdown").addEventListener("click", () => addCell("markdown"));
-      document.getElementById("btn-bottom-add-magic").addEventListener("click", () => insertMagicCell("qiskit"));
-      document.getElementById("btn-run-all").addEventListener("click", runAllCells);
-      document.getElementById("btn-clear-outputs").addEventListener("click", clearAllOutputs);
-      document.getElementById("btn-reset-runtime").addEventListener("click", resetRuntime);
-      document.getElementById("btn-export-ipynb").addEventListener("click", exportNotebookIpynb);
-      document.getElementById("btn-probe-server").addEventListener("click", probeMinimalWebServer);
-
-      document.getElementById("quick-dom2orm").addEventListener("click", () => runQuickSubdirProbe("dom2orm"));
-      document.getElementById("quick-files").addEventListener("click", () => runQuickSubdirProbe("files"));
-      document.getElementById("quick-notebooks").addEventListener("click", () => runQuickSubdirProbe("notebooks"));
-
-      document.getElementById("btn-import-trigger").addEventListener("click", () => dom.importFileInput.click());
-      dom.importFileInput.addEventListener("change", (ev) => {
-        const f = ev.target.files?.[0];
-        if (f) importNotebookFile(f);
-        ev.target.value = "";
-      });
-
-      dom.backendBaseUrl.addEventListener("change", (ev) => {
-        state.backendBaseUrl = ev.target.value.trim();
-        saveState();
-        appendLog("info", `WebServer-Basis-URL: ${state.backendBaseUrl || "(relativ)"}`);
-      });
-
-      dom.forceLocalFallback.addEventListener("change", (ev) => {
-        state.forceLocalFallback = Boolean(ev.target.checked);
-        saveState();
-        setServerStatus(
-          "fallback",
-          state.forceLocalFallback ? "Lokaler Simulator erzwungen" : "Bereit"
-        );
-        appendLog(
-          "info",
-          state.forceLocalFallback
-            ? "Lokaler Simulator-Fallback manuell aktiviert."
-            : "Lokaler Simulator-Fallback deaktiviert; Remote-POST aktiv."
-        );
-      });
-
-      dom.defaultKernelSelect.addEventListener("change", (ev) => {
-        state.defaultKernel = ev.target.value;
-        saveState();
-        renderCells();
-        appendLog("info", `Standard-Kernel auf "${state.defaultKernel}" gesetzt.`);
-      });
-
-      document.getElementById("btn-clear-log").addEventListener("click", () => {
-        state.logs = [];
-        saveState();
-        renderLogs();
-      });
-
-      document.getElementById("btn-copy-log").addEventListener("click", () => {
-        const txt = state.logs.map((l) => `[${l.ts}] [${l.level.toUpperCase()}] ${l.message}`).join("\n");
-        const helper = document.createElement("textarea");
-        helper.value = txt;
-        helper.setAttribute("readonly", "");
-        helper.style.position = "absolute";
-        helper.style.left = "-9999px";
-        document.body.appendChild(helper);
-        helper.select();
-        try {
-          document.execCommand("copy");
-          showToast("Log in Zwischenablage kopiert.", "success");
-        } catch (err) {
-          showToast("Kopieren fehlgeschlagen.", "error");
-        } finally {
-          helper.remove();
-        }
-      });
-
-      window.addEventListener("resize", resizeAndDrawCanvas);
-
-      const init = () => {
-        dom.backendBaseUrl.value = state.backendBaseUrl;
-        dom.forceLocalFallback.checked = state.forceLocalFallback;
-        dom.defaultKernelSelect.value = state.defaultKernel;
-        applySidebarLayout();
-        updateHeaderBadges();
-        renderCells();
-        renderOutline();
-        renderLogs();
-        renderInspector("idle");
-        setServerStatus("fallback", "Route: /api/metakernel/execute");
-        appendLog("info", "MetaKernel 2.0 Colab Studio geladen (Bright Glowing Marine Blue).");
-        resizeAndDrawCanvas();
-        setInterval(() => {
-          if (!document.hidden) {
-            pulseTick += 1;
-            resizeAndDrawCanvas();
-          }
-        }, 160);
-      };
-
-      if (document.readyState === "loading") {
-        document.addEventListener("DOMContentLoaded", init);
-      } else {
-        init();
+        setInspector({ direction: "response", endpoint, result });
+        appendLog("info", `Zelle [${nextCount}] (${cellId}) via ${result.source}`);
+        setState((prev) => ({
+          ...prev,
+          executionCounter: nextCount,
+          cells: prev.cells.map((c) => (c.id === cellId ? { ...c, executionCount: nextCount, output: result } : c))
+        }));
       }
-    })();
+
+      function addCell(type, customSource = null, customKernel = "inherit") {
+        const cell = {
+          id: `cell-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+          type,
+          editing: true,
+          kernel: customKernel,
+          executionCount: null,
+          source: customSource ?? (type === "code" ? "print('v1rtu4lyz1um')" : "## Notiz"),
+          output: null
+        };
+        setState((prev) => ({ ...prev, cells: [...prev.cells, cell] }));
+      }
+
+      function exportIpynb() {
+        const doc = {
+          nbformat: 4,
+          nbformat_minor: 5,
+          cells: state.cells.map((c) => ({
+            cell_type: c.type === "markdown" ? "markdown" : "code",
+            execution_count: c.executionCount,
+            metadata: { kernel: c.kernel },
+            source: c.source.split("\n"),
+            outputs: c.output ? [{ output_type: "stream", name: "stdout", text: [c.output.output] }] : []
+          }))
+        };
+        const blob = new Blob([JSON.stringify(doc, null, 2)], { type: "application/json" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = "v1rtu4lyz1um_metakernel_2_0.ipynb";
+        a.click();
+        URL.revokeObjectURL(url);
+        notify(".ipynb exportiert");
+      }
+
+      function importIpynb(file) {
+        const reader = new FileReader();
+        reader.onload = (ev) => {
+          try {
+            const parsed = JSON.parse(String(ev.target?.result || "{}"));
+            const mapped = sanitizeCells(
+              (parsed.cells || []).map((c, i) => ({
+                id: c.id || `imp-${i + 1}`,
+                type: c.cell_type === "markdown" ? "markdown" : "code",
+                editing: c.cell_type !== "markdown",
+                kernel: c.metadata?.kernel || "inherit",
+                executionCount: c.execution_count ?? null,
+                source: Array.isArray(c.source) ? c.source.join("\n") : String(c.source || "")
+              }))
+            );
+            setState((prev) => ({ ...prev, cells: mapped }));
+            notify(`${mapped.length} Zellen importiert`);
+          } catch (err) {
+            notify(`Import-Fehler: ${err.message}`);
+          }
+        };
+        reader.readAsText(file);
+      }
+
+      async function runShellCmd(raw) {
+        const cmd = raw.trim();
+        if (!cmd) return;
+        setShellHistory((h) => [...h, cmd]);
+        setHistIdx(-1);
+        const [head, ...rest] = cmd.split(/\s+/);
+        const arg = rest.join(" ");
+        const push = (line) => setShellLines((prev) => [...prev.slice(-120), line]);
+        push(`v1rtu4lyz1um:~$ ${cmd}`);
+
+        switch (head.toLowerCase()) {
+          case "help":
+            push("help | clear | cells | dom2cmake | bridges | cast <url> | remote <cmd>");
+            break;
+          case "clear":
+            setShellLines([]);
+            break;
+          case "cells":
+            push(`Code-Zellen: ${state.cells.filter((c) => c.type === "code").length}`);
+            break;
+          case "dom2cmake": {
+            const codeCells = state.cells.filter((c) => c.type === "code");
+            const lines = codeCells.map((c, i) => `# Zelle ${i + 1} (${c.source.split("\n").length} Zeilen)\nadd_executable(cell_${i + 1} cell_${i + 1}.c)`);
+            push(["cmake_minimum_required(VERSION 3.20)", ...lines].join("\n"));
+            break;
+          }
+          case "bridges": {
+            const url = baseUrl ? `${baseUrl}/api/bridges/status` : "/api/bridges/status";
+            try {
+              const res = await fetch(url);
+              if (!res.ok) throw new Error(`HTTP ${res.status}`);
+              push(JSON.stringify(await res.json(), null, 2));
+            } catch (err) {
+              push(`[fallback] bridges nicht erreichbar (${err.message})`);
+            }
+            break;
+          }
+          case "cast": {
+            if (!arg) { push("Fehler: URL angeben."); break; }
+            const url = baseUrl ? `${baseUrl}/api/cast` : "/api/cast";
+            try {
+              const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url: arg }) });
+              if (!res.ok) throw new Error(`HTTP ${res.status}`);
+              push(JSON.stringify(await res.json(), null, 2));
+            } catch (err) {
+              push(`[fallback] cast fehlgeschlagen (${err.message})`);
+            }
+            break;
+          }
+          case "remote": {
+            if (!arg) { push("Fehler: Kommando angeben."); break; }
+            const url = baseUrl ? `${baseUrl}/api/metakernel/execute` : "/api/metakernel/execute";
+            try {
+              const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: arg, kernel: "shell" }) });
+              const txt = await res.text();
+              if (!res.ok) { push(`[http ${res.status}] ${txt}`); break; }
+              push(txt);
+            } catch (err) {
+              push(`[fallback] ${err.message}`);
+            }
+            break;
+          }
+          default:
+            push(`Unbekannt: ${head}`);
+        }
+      }
+
+      async function copyLogs() {
+        const txt = state.logs.map((l) => `[${l.ts}] [${l.level}] ${l.message}`).join("\n");
+        try {
+          if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(txt);
+          notify("Log kopiert");
+        } catch {
+          notify("Kopieren nicht möglich");
+        }
+      }
+
+      return html`
+        <div class="mx-auto max-w-7xl px-3 py-4 sm:px-5 space-y-3.5">
+          <header class="marine-glow-border rounded-2xl border bg-[#221a30]/95 p-4 space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex flex-wrap items-center gap-2">
+                <button type="button" onClick=${() => setState((p) => ({ ...p, sidebarOpen: !p.sidebarOpen }))} class="rounded-xl border border-[#3c2d54] bg-[#130e1c] px-2.5 py-1 text-xs font-bold text-[#7dd3fc] hover:border-[#67e8f9]">☰ Studio-Leiste</button>
+                <h1 class="marine-glow-text text-lg font-bold">v1rtu4lyz1um.com · ReactPy HTML5</h1>
+                <span class="rounded-full border border-[#3c2d54] bg-[#130e1c] px-2.5 py-0.5 text-[11px] text-[#7dd3fc]">${state.executionCounter} Ausführungen</span>
+              </div>
+              <div class="rounded-xl border border-[#3c2d54] bg-[#130e1c] px-3 py-1.5 text-xs text-[#67e8f9]">${statusLabel}</div>
+            </div>
+            <div class="flex flex-wrap items-center gap-2 border-t border-[#3c2d54]/80 pt-3 text-xs">
+              <input type="url" value=${state.backendBaseUrl} onChange=${(e) => setState((p) => ({ ...p, backendBaseUrl: e.target.value }))} class="flex-1 min-w-[220px] rounded-xl border border-[#3c2d54] bg-[#130e1c] px-3 py-1.5 text-[#e0f2fe]" />
+              <label class="inline-flex items-center gap-1.5 rounded-xl border border-[#3c2d54] bg-[#130e1c] px-2.5 py-1.5 text-[#9ec5e5]">
+                <input type="checkbox" checked=${state.forceLocalFallback} onChange=${(e) => setState((p) => ({ ...p, forceLocalFallback: e.target.checked }))} />
+                Lokaler Simulator
+              </label>
+            </div>
+          </header>
+
+          <nav class="sticky top-2 z-20 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#3c2d54] bg-[#221a30]/95 p-2.5">
+            <div class="flex flex-wrap gap-1.5">
+              <button type="button" onClick=${() => addCell("code")} class="rounded-xl bg-[#38bdf8] px-3 py-1.5 text-xs font-bold text-[#0c192c]">+ Code</button>
+              <button type="button" onClick=${() => addCell("markdown")} class="rounded-xl border border-[#38bdf8]/60 bg-[#130e1c] px-3 py-1.5 text-xs text-[#67e8f9]">+ Markdown</button>
+              <button type="button" onClick=${() => addCell("code", MAGIC_TEMPLATES.pyboy.source, "metakernel")} class="rounded-xl border border-[#3c2d54] bg-[#130e1c] px-3 py-1.5 text-xs text-[#7dd3fc]">+ %pyboy</button>
+              <button type="button" onClick=${() => addCell("code", MAGIC_TEMPLATES.ipv8.source, "metakernel")} class="rounded-xl border border-[#3c2d54] bg-[#130e1c] px-3 py-1.5 text-xs text-[#7dd3fc]">+ %ipv8</button>
+            </div>
+            <div class="flex flex-wrap items-center gap-1.5">
+              <select value=${state.defaultKernel} onChange=${(e) => setState((p) => ({ ...p, defaultKernel: e.target.value }))} class="rounded-xl border border-[#3c2d54] bg-[#130e1c] px-2.5 py-1.5 text-xs text-[#67e8f9]">
+                ${SUPPORTED_KERNELS.map((k) => html`<option key=${k} value=${k}>${k}</option>`)}
+              </select>
+              <button type="button" onClick=${exportIpynb} class="rounded-xl border border-[#3c2d54] bg-[#130e1c] px-2.5 py-1.5 text-xs text-[#7dd3fc]">Export .ipynb</button>
+              <button type="button" onClick=${() => importRef.current?.click()} class="rounded-xl border border-[#3c2d54] bg-[#130e1c] px-2.5 py-1.5 text-xs text-[#7dd3fc]">Import</button>
+              <input ref=${importRef} type="file" accept=".ipynb,.json" class="hidden" onChange=${(e) => { const f = e.target.files?.[0]; if (f) importIpynb(f); e.target.value = ""; }} />
+            </div>
+          </nav>
+
+          <div class="grid grid-cols-1 gap-4 lg:grid-cols-12">
+            ${state.sidebarOpen ? html`
+              <aside class="rounded-2xl border border-[#3c2d54] bg-[#221a30]/90 p-3.5 lg:col-span-3 space-y-3 h-fit">
+                <div class="text-xs font-bold text-[#67e8f9]">Magic-Vorlagen</div>
+                <div class="grid grid-cols-2 gap-1.5 text-[11px]">
+                  ${Object.entries(MAGIC_TEMPLATES).map(([key, tpl]) => html`
+                    <button key=${key} type="button" onClick=${() => addCell("code", tpl.source, tpl.kernel)} class="rounded-lg border border-[#3c2d54] bg-[#130e1c] px-2 py-1.5 text-left text-[#67e8f9] hover:border-[#67e8f9]">%${key}</button>
+                  `)}
+                </div>
+                <div class="flex items-center justify-between text-xs text-[#7dd3fc]"><span>Signal-Puls</span><span>#${tick}</span></div>
+                <${MarinePulseCanvas} tick=${tick} />
+              </aside>
+            ` : null}
+
+            <main class=${state.sidebarOpen ? "lg:col-span-9 space-y-3" : "lg:col-span-12 space-y-3"}>
+              ${state.cells.map((cell, idx) => html`
+                <article key=${cell.id} class="rounded-2xl border border-[#3c2d54] bg-[#221a30]/95 p-4 space-y-2.5">
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div class="flex items-center gap-2">
+                      <button type="button" onClick=${() => executeCell(cell.id)} class="rounded-xl border border-[#67e8f9]/80 bg-[#38bdf8]/15 px-3 py-1 text-xs font-bold text-[#67e8f9]">▶ ${cell.type === "code" ? "Run" : "Preview"}</button>
+                      <span class="text-xs text-[#7dd3fc]">[${cell.executionCount ?? idx + 1}]</span>
+                      ${cell.type === "code" ? html`
+                        <select value=${cell.kernel} onChange=${(e) => setState((p) => ({ ...p, cells: p.cells.map((x) => x.id === cell.id ? { ...x, kernel: e.target.value } : x) }))} class="rounded-lg border border-[#3c2d54] bg-[#130e1c] px-2 py-1 text-xs text-[#7dd3fc]">
+                          <option value="inherit">Default (${state.defaultKernel})</option>
+                          ${SUPPORTED_KERNELS.map((k) => html`<option key=${k} value=${k}>${k}</option>`)}
+                        </select>
+                      ` : html`
+                        <button type="button" onClick=${() => setState((p) => ({ ...p, cells: p.cells.map((x) => x.id === cell.id ? { ...x, editing: !x.editing } : x) }))} class="rounded-lg border border-[#3c2d54] bg-[#130e1c] px-2 py-1 text-xs text-[#7dd3fc]">${cell.editing ? "Vorschau" : "Bearbeiten"}</button>
+                      `}
+                    </div>
+                    <button type="button" onClick=${() => setState((p) => ({ ...p, cells: p.cells.length > 1 ? p.cells.filter((x) => x.id !== cell.id) : p.cells }))} class="rounded-lg border border-[#3c2d54] bg-[#130e1c] px-2 py-1 text-xs text-[#fb7185]">✕</button>
+                  </div>
+
+                  ${cell.type === "code" || cell.editing ? html`
+                    <textarea
+                      value=${cell.source}
+                      spellcheck="false"
+                      onChange=${(e) => setState((p) => ({ ...p, cells: p.cells.map((x) => x.id === cell.id ? { ...x, source: e.target.value } : x) }))}
+                      onKeyDown=${(e) => { if (e.key === "Enter" && e.shiftKey) { e.preventDefault(); executeCell(cell.id); } }}
+                      class="w-full min-h-[96px] rounded-xl border border-[#3c2d54] bg-[#130e1c] p-3 text-xs text-[#e0f2fe] focus:border-[#67e8f9] focus:outline-none"
+                    ></textarea>
+                  ` : html`
+                    <div onDoubleClick=${() => setState((p) => ({ ...p, cells: p.cells.map((x) => x.id === cell.id ? { ...x, editing: true } : x) }))} class="rounded-xl border border-[#3c2d54]/80 bg-[#130e1c] p-3 space-y-1">
+                      ${renderSafeMarkdown(cell.source)}
+                    </div>
+                  `}
+
+                  ${cell.output ? html`
+                    <pre class="overflow-x-auto rounded-xl border border-[#3c2d54] bg-[#130e1c] p-3 text-xs text-[#67e8f9] whitespace-pre-wrap">${cell.output.output}</pre>
+                  ` : null}
+                </article>
+              `)}
+            </main>
+          </div>
+
+          <section class="grid grid-cols-1 gap-4 lg:grid-cols-12">
+            <div class="rounded-2xl border border-[#3c2d54] bg-[#221a30] p-4 lg:col-span-7 space-y-2">
+              <div class="flex items-center justify-between">
+                <h2 class="text-xs font-bold text-[#67e8f9]">Log (${state.logs.length})</h2>
+                <div class="flex gap-2">
+                  <button type="button" onClick=${copyLogs} class="rounded-lg border border-[#3c2d54] bg-[#130e1c] px-2.5 py-1 text-[11px] text-[#7dd3fc]">Kopieren</button>
+                  <button type="button" onClick=${() => setState((p) => ({ ...p, logs: [] }))} class="rounded-lg border border-[#3c2d54] bg-[#130e1c] px-2.5 py-1 text-[11px] text-[#9ec5e5]">Leeren</button>
+                </div>
+              </div>
+              <div class="h-44 overflow-y-auto rounded-xl border border-[#3c2d54] bg-[#130e1c] p-3 text-xs space-y-1">
+                ${state.logs.slice().reverse().map((l) => html`<div key=${l.id} class="text-[#9ec5e5]">[${l.ts}] ${l.level}: ${l.message}</div>`)}
+              </div>
+            </div>
+            <div class="rounded-2xl border border-[#3c2d54] bg-[#221a30] p-4 lg:col-span-5 space-y-2">
+              <h2 class="text-xs font-bold text-[#7dd3fc]">JSON Inspektor</h2>
+              <pre class="h-44 overflow-auto rounded-xl border border-[#3c2d54] bg-[#130e1c] p-3 text-[11px] text-[#67e8f9] whitespace-pre-wrap">${JSON.stringify(inspector, null, 2)}</pre>
+            </div>
+          </section>
+
+          <section id="studio-shell-panel" class="marine-glow-border rounded-2xl border bg-[#221a30]/95 p-4 space-y-2.5">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-bold text-[#67e8f9]">$_ Studio Shell</span>
+              <button type="button" onClick=${() => setShellLines([])} class="rounded-lg border border-[#3c2d54] bg-[#130e1c] px-2.5 py-1 text-[11px] text-[#7dd3fc]">Clear</button>
+            </div>
+            <div class="h-40 overflow-y-auto rounded-xl border border-[#3c2d54] bg-[#130e1c] p-3 text-xs space-y-1">
+              ${shellLines.map((line, i) => html`<div key=${i} class="whitespace-pre-wrap text-[#e0f2fe]">${line}</div>`)}
+            </div>
+            <form onSubmit=${(e) => { e.preventDefault(); const v = shellInput; setShellInput(""); runShellCmd(v); }} class="flex items-center gap-2 rounded-xl border border-[#3c2d54] bg-[#130e1c] px-3 py-1.5">
+              <span class="text-xs font-bold text-[#38bdf8]">v1rtu4lyz1um:~$</span>
+              <input
+                type="text"
+                value=${shellInput}
+                onChange=${(e) => setShellInput(e.target.value)}
+                onKeyDown=${(e) => {
+                  if (e.key === "ArrowUp" && shellHistory.length) {
+                    e.preventDefault();
+                    const next = histIdx === -1 ? shellHistory.length - 1 : Math.max(0, histIdx - 1);
+                    setHistIdx(next);
+                    setShellInput(shellHistory[next]);
+                  } else if (e.key === "ArrowDown" && shellHistory.length) {
+                    e.preventDefault();
+                    const next = histIdx === -1 ? -1 : histIdx + 1;
+                    if (next >= shellHistory.length) { setHistIdx(-1); setShellInput(""); }
+                    else { setHistIdx(next); setShellInput(shellHistory[next]); }
+                  }
+                }}
+                placeholder="help, cells, dom2cmake, bridges, cast <url>, remote <cmd>"
+                class="w-full bg-transparent text-xs text-[#e0f2fe] focus:outline-none"
+              />
+            </form>
+          </section>
+
+          ${toast ? html`<div class="fixed bottom-4 right-4 z-50 rounded-xl border border-[#67e8f9] bg-[#221a30] px-4 py-2.5 text-xs text-[#e0f2fe] shadow-2xl">${toast}</div>` : null}
+        </div>
+      `;
+    }
+
+    createRoot(document.getElementById("reactpy-root")).render(html`<${App} />`);
   </script>
+  <style>
+    :root { --bg-canvas: #181322; --bg-terminal: #130e1c; --marine-bright: #67e8f9; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      background: radial-gradient(circle at 14% 0%, rgba(56, 189, 248, 0.14) 0%, transparent 45%), var(--bg-canvas);
+      color: #e0f2fe;
+    }
+    .marine-glow-text { color: var(--marine-bright); text-shadow: 0 0 14px rgba(56, 189, 248, 0.42); }
+    .marine-glow-border { border-color: rgba(103, 232, 249, 0.65); box-shadow: 0 0 18px rgba(56, 189, 248, 0.2); }
+  </style>
+</head>
+<body>
+  <div id="reactpy-root"></div>
 </body>
 </html>
-<!-- ===================================================================
-     Kleine Shell / Konsole für index.html
-     =================================================================== -->
-<section
-  id="studio-shell-panel"
-  aria-label="Studio Shell"
-  class="marine-glow-border rounded-2xl border bg-[#221a30]/95 p-3.5 sm:p-4 shadow-xl"
->
-  <div class="mb-2 flex items-center justify-between gap-2">
-    <div class="flex items-center gap-2">
-      <span class="text-xs font-bold text-[#67e8f9]">$_ Studio Shell</span>
-      <span class="text-[11px] text-[#9ec5e5]">
-        Befehle: <code class="text-[#67e8f9]">help</code> · <code class="text-[#67e8f9]">cells</code> · <code class="text-[#67e8f9]">dom2cmake</code> · <code class="text-[#67e8f9]">clear</code>
-      </span>
-    </div>
-    <button
-      id="shell-clear-btn"
-      type="button"
-      class="rounded-lg border border-[#3c2d54] bg-[#130e1c] px-2.5 py-1 text-[11px] text-[#7dd3fc] transition hover:border-[#67e8f9]"
-    >
-      Clear
-    </button>
-  </div>
-
-  <div
-    id="shell-output"
-    class="h-44 overflow-y-auto rounded-xl border border-[#3c2d54] bg-[#130e1c] p-3 text-xs leading-relaxed text-[#e0f2fe]"
-  >
-    <div class="text-[#9ec5e5]">[shell] Bereit. Tippe "help" für Befehle.</div>
-  </div>
-
-  <form id="shell-form" class="mt-2.5 flex items-center gap-2 rounded-xl border border-[#3c2d54] bg-[#130e1c] px-3 py-1.5 focus-within:border-[#67e8f9]">
-    <span class="shrink-0 text-xs font-bold text-[#38bdf8]">v1rtu4lyz1um:~$</span>
-    <input
-      id="shell-input"
-      type="text"
-      autocomplete="off"
-      spellcheck="false"
-      placeholder="Befehl eingeben (z. B. help, cells, dom2cmake)..."
-      class="w-full bg-transparent text-xs text-[#e0f2fe] placeholder-[#6b86a3] focus:outline-none"
-    />
-  </form>
-</section>
-
-<script>
-(() => {
-  const outputEl = document.getElementById("shell-output");
-  const formEl = document.getElementById("shell-form");
-  const inputEl = document.getElementById("shell-input");
-  const clearBtn = document.getElementById("shell-clear-btn");
-
-  if (!outputEl || !formEl || !inputEl) return;
-
-  const history = [];
-  let histIdx = -1;
-
-  function appendLine(text, color = "#e0f2fe") {
-    const line = document.createElement("div");
-    line.style.color = color;
-    line.style.whiteSpace = "pre-wrap";
-    line.textContent = text;
-    outputEl.appendChild(line);
-    outputEl.scrollTop = outputEl.scrollHeight;
-  }
-
-  function buildCmakePreview() {
-    const textareas = Array.from(document.querySelectorAll("textarea.code-editor"));
-    if (!textareas.length) {
-      return "# Keine Code-Zellen gefunden\ncmake_minimum_required(VERSION 3.20)\nproject(v1rtu4lyz1um_wasm C)\n";
-    }
-    const targets = textareas.map((ta, idx) => {
-      const name = `cell_${idx + 1}`;
-      return [
-        `# Quelle aus Zelle ${idx + 1} (${ta.value.trim().split("\\n").length} Zeilen)`,
-        `add_executable(${name} ${name}.c)`,
-        `set_target_properties(${name} PROPERTIES SUFFIX ".wasm")`
-      ].join("\n");
-    });
-    return [
-      "cmake_minimum_required(VERSION 3.20)",
-      "project(v1rtu4lyz1um_wasm C)",
-      "",
-      ...targets
-    ].join("\n\n");
-  }
-
-  async function runCommand(rawCmd) {
-    const cmd = rawCmd.trim();
-    if (!cmd) return;
-
-    history.push(cmd);
-    histIdx = history.length;
-    appendLine(`v1rtu4lyz1um:~$ ${cmd}`, "#67e8f9");
-
-    const [head, ...rest] = cmd.split(/\s+/);
-    const argStr = rest.join(" ");
-
-    switch (head.toLowerCase()) {
-      case "help":
-        appendLine([
-          "Verfügbare Kommandos:",
-          "  help          - Diese Hilfe anzeigen",
-          "  clear         - Shell-Ausgabe leeren",
-          "  cells         - Aktive Code-Zellen im DOM auflisten",
-          "  dom2cmake     - CMakeLists.txt-Vorschau aus Zellen generieren",
-          "  echo <text>   - Text ausgeben",
-          "  remote <cmd>  - Kommando an /api/metakernel/execute senden"
-        ].join("\n"), "#9ec5e5");
-        break;
-
-      case "clear":
-        outputEl.innerHTML = "";
-        break;
-
-      case "cells": {
-        const areas = Array.from(document.querySelectorAll("textarea.code-editor"));
-        appendLine(`Gefundene Code-Zellen: ${areas.length}`, "#7dd3fc");
-        areas.forEach((ta, i) => {
-          const firstLine = (ta.value.split("\n")[0] || "").slice(0, 60);
-          appendLine(`  [${i + 1}] ${firstLine || "(leer)"}`, "#e0f2fe");
-        });
-        break;
-      }
-
-      case "dom2cmake":
-        appendLine(buildCmakePreview(), "#7dd3fc");
-        break;
-
-      case "echo":
-        appendLine(argStr, "#e0f2fe");
-        break;
-
-      case "remote": {
-        const baseUrl = (document.getElementById("backend-base-url")?.value || "").replace(/\/+$/, "");
-        const fallbackOnly = Boolean(document.getElementById("force-local-fallback")?.checked);
-        if (!argStr) {
-          appendLine("Fehler: Bitte Befehl angeben, z. B. 'remote 2 + 2'.", "#fb7185");
-          break;
-        }
-        if (fallbackOnly || !baseUrl) {
-          appendLine(`[sim-fallback] Lokaler Simulator: '${argStr}' ausgeführt.`, "#ffd166");
-          break;
-        }
-        try {
-          const res = await fetch(`${baseUrl}/api/metakernel/execute`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ code: argStr, kernel: "shell" })
-          });
-          const data = await res.text();
-          appendLine(data, "#e0f2fe");
-        } catch (err) {
-          appendLine(`[fallback] Server nicht erreichbar (${err.message}). Simuliert: ${argStr}`, "#ffd166");
-        }
-        break;
-      }
-
-      default:
-        appendLine(`Unbekanntes Kommando '${head}'. Tippe 'help' für eine Übersicht.`, "#fb7185");
-    }
-  }
-
-  formEl.addEventListener("submit", (e) => {
-    e.preventDefault();
-    const val = inputEl.value;
-    inputEl.value = "";
-    runCommand(val);
-  });
-
-  inputEl.addEventListener("keydown", (e) => {
-    if (e.key === "ArrowUp" && history.length > 0) {
-      e.preventDefault();
-      histIdx = Math.max(0, histIdx - 1);
-      inputEl.value = history[histIdx] || "";
-    } else if (e.key === "ArrowDown" && history.length > 0) {
-      e.preventDefault();
-      histIdx = Math.min(history.length, histIdx + 1);
-      inputEl.value = history[histIdx] || "";
-    }
-  });
-
-  clearBtn?.addEventListener("click", () => {
-    outputEl.innerHTML = "";
-  });
-})();
-</script>
