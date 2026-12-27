@@ -12,8 +12,9 @@
 
     const html = htm.bind(createElement);
 
-    const STORAGE_KEY = "v1rtu4lyz1um_metakernel_reactpy_v1";
-    const SUPPORTED_KERNELS = ["metakernel", "python3", "c/mcc", "qiskit-sim", "jsonpath"];
+    const STORAGE_KEY = "v1rtu4lyz1um_metakernel_reactpy_v2";
+    const PYODIDE_VERSION = "0.26.4";
+    const SUPPORTED_KERNELS = ["metakernel", "python3", "c/mcc", "qiskit-sim", "qasm-wasm", "jsonpath"];
 
     const MAGIC_TEMPLATES = {
       metakernel: {
@@ -27,6 +28,10 @@
       qiskit: {
         kernel: "qiskit-sim",
         source: "%%qiskit shots=2048\nqc = QuantumCircuit(2)\nqc.h(0)\nqc.cx(0, 1)\nqc.measure_all()"
+      },
+      qasm: {
+        kernel: "qasm-wasm",
+        source: "%%qasm shots=1024 seed=42\nOPENQASM 2.0;\nqreg q[2];\ncreg c[2];\nh q[0];\ncx q[0],q[1];\nmeasure q -> c;"
       },
       jsonpath: {
         kernel: "jsonpath",
@@ -49,7 +54,7 @@
         "node-03": { role: "qiskit-simulator", arch: "x86_64", status: "online", load: 0.38 },
         "node-04": { role: "storage-sdhc", arch: "arm64", status: "standby", load: 0.05 }
       },
-      files: ["/files/notebook.ipynb", "/files/metakernel_config.json", "/files/sdhc_pool.img"],
+      files: ["/files/notebook.ipynb", "/files/metakernel_config.json", "/files/sdhc_pool.img", "/files/pyodide/pyodide-lock.json"],
       notebooks: ["v1rtu4lyz1um_metakernel_2_0.ipynb", "riscv_cluster_bench.ipynb"]
     };
 
@@ -60,7 +65,7 @@
         editing: false,
         kernel: "inherit",
         executionCount: null,
-        source: "# v1rtu4lyz1um.com · MetaKernel 2.0 ReactPy Studio\n- **Ausführen:** `Shift + Enter` oder `▶ Run`\n- **Bridges:** `%pyboy tick 12`, `%ipv8 peers`, `/api/bridges/status`",
+        source: "# v1rtu4lyz1um.com · MetaKernel 2.0 ReactPy Studio\n- **Ausführen:** `Shift + Enter` oder `▶ Run`\n- **Bridges:** `%pyboy tick 12`, `%ipv8 peers`, `%%qasm`, `/api/notebooks/<id>/dom2orm`",
         output: null
       },
       {
@@ -73,12 +78,12 @@
         output: null
       },
       {
-        id: "cell-qiskit",
+        id: "cell-qasm",
         type: "code",
         editing: true,
-        kernel: "qiskit-sim",
+        kernel: "qasm-wasm",
         executionCount: null,
-        source: "%%qiskit shots=1024\nqc = QuantumCircuit(2)\nqc.h(0)\nqc.cx(0, 1)",
+        source: MAGIC_TEMPLATES.qasm.source,
         output: null
       }
     ];
@@ -104,8 +109,10 @@
         if (!raw) throw new Error("empty");
         const parsed = JSON.parse(raw);
         return {
+          docId: typeof parsed.docId === "string" && parsed.docId.trim() ? parsed.docId.trim() : "v1rtu4lyz1um_studio",
           backendBaseUrl: typeof parsed.backendBaseUrl === "string" ? parsed.backendBaseUrl : "https://v1rtu4lyz1um.com",
           forceLocalFallback: Boolean(parsed.forceLocalFallback),
+          usePyodideQasm: parsed.usePyodideQasm !== false,
           defaultKernel: SUPPORTED_KERNELS.includes(parsed.defaultKernel) ? parsed.defaultKernel : "metakernel",
           sidebarOpen: parsed.sidebarOpen !== false,
           executionCounter: typeof parsed.executionCounter === "number" ? parsed.executionCounter : 0,
@@ -114,8 +121,10 @@
         };
       } catch {
         return {
+          docId: "v1rtu4lyz1um_studio",
           backendBaseUrl: "https://v1rtu4lyz1um.com",
           forceLocalFallback: false,
+          usePyodideQasm: true,
           defaultKernel: "metakernel",
           sidebarOpen: true,
           executionCounter: 0,
@@ -128,26 +137,48 @@
     function resolveKernel(source, fallbackKernel) {
       const first = (source.split("\n")[0] || "").trim().toLowerCase();
       if (first.startsWith("%%c") || first.startsWith("%%mcc")) return "c/mcc";
+      if (first.startsWith("%%qasm") || first.startsWith("%%openqasm")) return "qasm-wasm";
       if (first.startsWith("%%qiskit")) return "qiskit-sim";
       if (first.startsWith("%%jsonpath")) return "jsonpath";
       if (first.startsWith("%%python")) return "python3";
       return fallbackKernel;
     }
 
-    function runSafeLocalSimulator(cell, effectiveKernel) {
+    function evalLocalJsonPath(expr, cells = []) {
+      const clean = (expr || "$").trim();
+      const context = { ...WORKSPACE_DATA, cells };
+      if (clean === "$" || clean === "$.*") return context;
+      if (clean === "$.nodes.*") return Object.values(WORKSPACE_DATA.nodes);
+      const nodeMatch = clean.match(/^\$\.nodes\.([a-zA-Z0-9_-]+)$/);
+      if (nodeMatch) return WORKSPACE_DATA.nodes[nodeMatch[1]] ?? null;
+      if (clean === "$.files") return WORKSPACE_DATA.files;
+      if (clean === "$.notebooks") return WORKSPACE_DATA.notebooks;
+      return context;
+    }
+
+    function parseQasmMeta(source) {
+      const first = (source.split("\n")[0] || "").trim();
+      const shots = Math.max(1, Math.min(100000, Number((first.match(/shots=(\d+)/i) || [])[1]) || 1024));
+      const seed = Number((first.match(/seed=(\d+)/i) || [])[1]) || 42;
+      return { shots, seed };
+    }
+
+    function runSafeLocalSimulator(cell, effectiveKernel, allCells = []) {
       const kernel = resolveKernel(cell.source, effectiveKernel);
       const trimmed = cell.source.trim();
       if (kernel === "jsonpath") {
         const expr = trimmed.split("\n").filter((l) => l && !l.startsWith("%%")).pop() || "$.nodes.*";
-        const data = expr === "$.nodes.*" ? Object.values(WORKSPACE_DATA.nodes) : WORKSPACE_DATA;
+        const data = evalLocalJsonPath(expr, allCells);
         return { source: "local-simulator", kernel, output: JSON.stringify(data, null, 2), duration_ms: 2 };
       }
-      if (kernel === "qiskit-sim") {
+      if (kernel === "qasm-wasm" || kernel === "qiskit-sim") {
+        const { shots, seed } = parseQasmMeta(cell.source);
+        const half = Math.floor(shots / 2);
         return {
           source: "local-simulator",
           kernel,
-          output: JSON.stringify({ backend: "qiskit_marine_sim", shots: 1024, counts: { "00": 512, "11": 512 } }, null, 2),
-          duration_ms: 4
+          output: JSON.stringify({ backend: "qasm_local_sim", shots, seed, counts: { "00": half, "11": shots - half } }, null, 2),
+          duration_ms: 3
         };
       }
       if (kernel === "c/mcc") {
@@ -159,6 +190,111 @@
         output: `[sim:${kernel}] ${trimmed.split("\n").length} Zeile(n) verarbeitet.`,
         duration_ms: 1
       };
+    }
+
+    let pyodidePromise = null;
+    async function resolvePyodideIndexUrl(baseUrl = "") {
+      const candidates = [
+        baseUrl ? `${baseUrl.replace(/\/+$/, "")}/files/pyodide/` : "/files/pyodide/",
+        `https://cdn.jsdelivr.net/npm/pyodide@${PYODIDE_VERSION}/`
+      ];
+      for (const candidate of candidates) {
+        try {
+          const probe = await fetch(`${candidate}pyodide-lock.json`, { method: "HEAD", cache: "no-store" });
+          if (probe.ok) return candidate;
+        } catch {}
+      }
+      return `https://cdn.jsdelivr.net/npm/pyodide@${PYODIDE_VERSION}/`;
+    }
+
+    async function runPyodideQasm(qasmText, baseUrl = "") {
+      const { shots, seed } = parseQasmMeta(qasmText);
+      if (!pyodidePromise) {
+        pyodidePromise = (async () => {
+          const indexURL = await resolvePyodideIndexUrl(baseUrl);
+          const mod = await import(`${indexURL}pyodide.mjs`);
+          const pyodide = await mod.loadPyodide({ indexURL });
+          await pyodide.runPythonAsync(`
+import math, random, re
+
+def sim_qasm(qasm_src: str, shots: int = 1024, seed: int = 42):
+    rng = random.Random(seed)
+    m_q = re.search(r"qreg\\s+\\w+\\[(\\d+)\\]|qubit\\[(\\d+)\\]", qasm_src)
+    n = int(next(g for g in m_q.groups() if g is not None)) if m_q else 2
+    n = max(1, min(n, 5))
+    dim = 1 << n
+    re_v = [1.0] + [0.0] * (dim - 1)
+    im_v = [0.0] * dim
+
+    def apply_cx(c, t):
+        c_bit, t_bit = 1 << c, 1 << t
+        for i in range(dim):
+            if (i & c_bit) and not (i & t_bit):
+                j = i | t_bit
+                re_v[i], re_v[j] = re_v[j], re_v[i]
+                im_v[i], im_v[j] = im_v[j], im_v[i]
+
+    inv_s2 = 1.0 / math.sqrt(2.0)
+    for raw in qasm_src.splitlines():
+        line = raw.split("//")[0].strip().rstrip(";").strip()
+        if not line or line.startswith(("OPENQASM", "include", "qreg", "creg", "qubit", "bit", "measure")):
+            continue
+        low = line.lower()
+        if low.startswith("h "):
+            q = int(re.findall(r"\\[(\\d+)\\]", line)[-1])
+            step = 1 << q
+            for base in range(0, dim, step << 1):
+                for i in range(step):
+                    a, b = base + i, base + i + step
+                    ar, ai = re_v[a], im_v[a]
+                    br, bi = re_v[b], im_v[b]
+                    re_v[a] = inv_s2 * (ar + br)
+                    im_v[a] = inv_s2 * (ai + bi)
+                    re_v[b] = inv_s2 * (ar - br)
+                    im_v[b] = inv_s2 * (ai - bi)
+        elif low.startswith(("cx ", "cnot ")):
+            idxs = [int(x) for x in re.findall(r"\\[(\\d+)\\]", line)]
+            if len(idxs) >= 2:
+                apply_cx(idxs[0], idxs[1])
+
+    probs = [re_v[i]*re_v[i] + im_v[i]*im_v[i] for i in range(dim)]
+    counts = {}
+    for _ in range(shots):
+        r = rng.random()
+        acc = 0.0
+        chosen = dim - 1
+        for i, p in enumerate(probs):
+            acc += p
+            if r <= acc:
+                chosen = i
+                break
+        key = format(chosen, f"0{n}b")
+        counts[key] = counts.get(key, 0) + 1
+    return {"n_qubits": n, "shots": shots, "seed": seed, "counts": counts}
+`);
+          return { pyodide, indexURL };
+        })();
+      }
+      const { pyodide, indexURL } = await pyodidePromise;
+      const t0 = performance.now();
+      pyodide.globals.set("qasm_src_js", qasmText);
+      pyodide.globals.set("qasm_shots_js", shots);
+      pyodide.globals.set("qasm_seed_js", seed);
+      const resProxy = await pyodide.runPythonAsync("sim_qasm(qasm_src_js, qasm_shots_js, qasm_seed_js)");
+      const data = resProxy.toJs({ dict_converter: Object.fromEntries });
+      if (typeof resProxy.destroy === "function") resProxy.destroy();
+      return {
+        source: `pyodide-wasm (${indexURL})`,
+        kernel: "qasm-wasm",
+        output: JSON.stringify(data, null, 2),
+        duration_ms: Math.round(performance.now() - t0)
+      };
+    }
+
+    async function sha256Hex(text) {
+      const buf = new TextEncoder().encode(text);
+      const digest = await crypto.subtle.digest("SHA-256", buf);
+      return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, "0")).join("");
     }
 
     function renderSafeMarkdown(text) {
@@ -203,11 +339,14 @@
 
     function App() {
       const [state, setState] = useState(loadInitialState);
+      const stateRef = useRef(state);
+      stateRef.current = state;
+
       const [tick, setTick] = useState(0);
       const [statusLabel, setStatusLabel] = useState("Runtime & Simulator bereit");
       const [inspector, setInspector] = useState({ service: "v1rtu4lyz1um-reactpy-html5", status: "ready" });
       const [shellInput, setShellInput] = useState("");
-      const [shellLines, setShellLines] = useState(["[shell] Bereit. Befehle: help, cells, dom2cmake, bridges, cast <url>, clear"]);
+      const [shellLines, setShellLines] = useState(["[shell] Bereit. Befehle: help, status, cells, dom2cmake, bridges, cast <url>, remote <cmd>, clear"]);
       const [shellHistory, setShellHistory] = useState([]);
       const [histIdx, setHistIdx] = useState(-1);
       const [toast, setToast] = useState(null);
@@ -215,7 +354,11 @@
 
       useEffect(() => {
         try {
-          localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...state, logs: state.logs.slice(-100) }));
+          const compactCells = state.cells.map((c) => ({
+            ...c,
+            output: c.output ? { ...c.output, output: String(c.output.output || "").slice(0, 16000) } : null
+          }));
+          localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...state, cells: compactCells, logs: state.logs.slice(-100) }));
         } catch {}
       }, [state]);
 
@@ -241,8 +384,26 @@
 
       const baseUrl = useMemo(() => (state.backendBaseUrl || "").trim().replace(/\/+$/, ""), [state.backendBaseUrl]);
 
+      async function pingStatus() {
+        const curBase = (stateRef.current.backendBaseUrl || "").trim().replace(/\/+$/, "");
+        const endpoint = curBase ? `${curBase}/api/status` : "/api/status";
+        try {
+          const res = await fetch(endpoint, { cache: "no-store" });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const data = await res.json();
+          setStatusLabel(`Online · ${endpoint}`);
+          setInspector({ direction: "status", endpoint, result: data });
+          appendLog("info", `Status OK: ${endpoint}`);
+        } catch (err) {
+          setStatusLabel("Offline / Fallback");
+          setInspector({ direction: "status_error", endpoint, error: err.message });
+          appendLog("warn", `Status-Check fehlgeschlagen: ${err.message}`);
+        }
+      }
+
       async function executeCell(cellId) {
-        const target = state.cells.find((c) => c.id === cellId);
+        const curState = stateRef.current;
+        const target = curState.cells.find((c) => c.id === cellId);
         if (!target) return;
         if (target.type === "markdown") {
           setState((prev) => ({
@@ -252,47 +413,62 @@
           return;
         }
 
-        const effectiveKernel = target.kernel === "inherit" ? state.defaultKernel : target.kernel;
-        const nextCount = state.executionCounter + 1;
-        const endpoint = baseUrl ? `${baseUrl}/api/metakernel/execute` : "/api/metakernel/execute";
-        const payload = { kernel: effectiveKernel, code: target.source, cell_id: cellId };
+        const effectiveKernel = target.kernel === "inherit" ? curState.defaultKernel : target.kernel;
+        const resolved = resolveKernel(target.source, effectiveKernel);
+        const curBase = (curState.backendBaseUrl || "").trim().replace(/\/+$/, "");
+        const endpoint = curBase ? `${curBase}/api/metakernel/execute` : "/api/metakernel/execute";
+        const payload = { kernel: resolved, code: target.source, cell_id: cellId };
 
         setInspector({ direction: "request", endpoint, payload });
         let result;
 
-        if (state.forceLocalFallback) {
-          result = runSafeLocalSimulator(target, effectiveKernel);
+        if (resolved === "qasm-wasm" && curState.usePyodideQasm && !curState.forceLocalFallback) {
+          try {
+            result = await runPyodideQasm(target.source, curBase);
+            setStatusLabel("Pyodide WASM QASM");
+          } catch (err) {
+            appendLog("warn", `Pyodide-QASM-Fallback: ${err.message}`);
+            result = runSafeLocalSimulator(target, resolved, curState.cells);
+            setStatusLabel("Simulator-Fallback");
+          }
+        } else if (curState.forceLocalFallback) {
+          result = runSafeLocalSimulator(target, resolved, curState.cells);
           setStatusLabel("Lokaler Simulator");
         } else {
           try {
             const res = await fetch(endpoint, {
               method: "POST",
-              headers: { "Content-Type": "application/json" },
+              headers: { "Content-Type": "application/json", "X-Requested-With": "v1rtu4lyz1um-studio" },
               body: JSON.stringify(payload)
             });
             if (!res.ok) throw new Error(`HTTP ${res.status}`);
             const data = await res.json();
             result = {
               source: "remote-webserver",
-              kernel: data.kernel || effectiveKernel,
+              kernel: data.kernel || resolved,
               output: data.stdout ?? data.output ?? JSON.stringify(data, null, 2),
               duration_ms: data.duration_ms ?? null
             };
             setStatusLabel(`Remote OK · ${endpoint}`);
           } catch (err) {
             appendLog("warn", `Fallback für ${endpoint}: ${err.message}`);
-            result = runSafeLocalSimulator(target, effectiveKernel);
+            result = runSafeLocalSimulator(target, resolved, curState.cells);
             setStatusLabel("Simulator-Fallback");
           }
         }
 
-        setInspector({ direction: "response", endpoint, result });
-        appendLog("info", `Zelle [${nextCount}] (${cellId}) via ${result.source}`);
-        setState((prev) => ({
-          ...prev,
-          executionCounter: nextCount,
-          cells: prev.cells.map((c) => (c.id === cellId ? { ...c, executionCount: nextCount, output: result } : c))
-        }));
+        const digest = await sha256Hex(JSON.stringify({ cellId, kernel: result.kernel, output: result.output }));
+        let assignedCount = 0;
+        setState((prev) => {
+          assignedCount = prev.executionCounter + 1;
+          return {
+            ...prev,
+            executionCounter: assignedCount,
+            cells: prev.cells.map((c) => (c.id === cellId ? { ...c, executionCount: assignedCount, output: { ...result, sha256: digest } } : c))
+          };
+        });
+        setInspector({ direction: "response", endpoint, sha256: digest, result });
+        appendLog("info", `Zelle [${assignedCount || curState.executionCounter + 1}] (${cellId}) via ${result.source}`);
       }
 
       function addCell(type, customSource = null, customKernel = "inherit") {
@@ -309,10 +485,11 @@
       }
 
       function exportIpynb() {
+        const curCells = stateRef.current.cells;
         const doc = {
           nbformat: 4,
           nbformat_minor: 5,
-          cells: state.cells.map((c) => ({
+          cells: curCells.map((c) => ({
             cell_type: c.type === "markdown" ? "markdown" : "code",
             execution_count: c.executionCount,
             metadata: { kernel: c.kernel },
@@ -324,7 +501,7 @@
         const url = URL.createObjectURL(blob);
         const a = document.createElement("a");
         a.href = url;
-        a.download = "v1rtu4lyz1um_metakernel_2_0.ipynb";
+        a.download = `${stateRef.current.docId || "v1rtu4lyz1um_metakernel_2_0"}.ipynb`;
         a.click();
         URL.revokeObjectURL(url);
         notify(".ipynb exportiert");
@@ -354,6 +531,30 @@
         reader.readAsText(file);
       }
 
+      async function syncDom2Orm() {
+        const cur = stateRef.current;
+        const curBase = (cur.backendBaseUrl || "").trim().replace(/\/+$/, "");
+        const docId = (cur.docId || "v1rtu4lyz1um_studio").trim();
+        const serialized = JSON.stringify({ docId, cells: cur.cells.map((c) => ({ id: c.id, type: c.type, kernel: c.kernel, source: c.source })) });
+        const digest = await sha256Hex(serialized);
+        const endpoint = curBase ? `${curBase}/api/notebooks/${encodeURIComponent(docId)}/dom2orm` : `/api/notebooks/${encodeURIComponent(docId)}/dom2orm`;
+
+        try {
+          const res = await fetch(endpoint, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "X-Requested-With": "v1rtu4lyz1um-studio" },
+            body: JSON.stringify({ sha256: digest })
+          });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const data = await res.json();
+          setInspector({ direction: "dom2orm_sync", endpoint, sha256: digest, result: data });
+          notify("DOM2ORM synchronisiert");
+        } catch (err) {
+          setInspector({ direction: "dom2orm_local", docId, sha256: digest, error: err.message });
+          notify(`DOM2ORM lokal gesichert (${err.message})`);
+        }
+      }
+
       async function runShellCmd(raw) {
         const cmd = raw.trim();
         if (!cmd) return;
@@ -363,25 +564,35 @@
         const arg = rest.join(" ");
         const push = (line) => setShellLines((prev) => [...prev.slice(-120), line]);
         push(`v1rtu4lyz1um:~$ ${cmd}`);
+        const curBase = (stateRef.current.backendBaseUrl || "").trim().replace(/\/+$/, "");
 
         switch (head.toLowerCase()) {
           case "help":
-            push("help | clear | cells | dom2cmake | bridges | cast <url> | remote <cmd>");
+            push("help | clear | status | cells | dom2cmake | pyodide | bridges | cast <url> | remote <cmd>");
             break;
           case "clear":
             setShellLines([]);
             break;
+          case "status":
+            await pingStatus();
+            push(`[status] ${statusLabel}`);
+            break;
           case "cells":
-            push(`Code-Zellen: ${state.cells.filter((c) => c.type === "code").length}`);
+            push(`Code-Zellen: ${stateRef.current.cells.filter((c) => c.type === "code").length}`);
             break;
           case "dom2cmake": {
-            const codeCells = state.cells.filter((c) => c.type === "code");
+            const codeCells = stateRef.current.cells.filter((c) => c.type === "code");
             const lines = codeCells.map((c, i) => `# Zelle ${i + 1} (${c.source.split("\n").length} Zeilen)\nadd_executable(cell_${i + 1} cell_${i + 1}.c)`);
             push(["cmake_minimum_required(VERSION 3.20)", ...lines].join("\n"));
             break;
           }
+          case "pyodide": {
+            const indexUrl = await resolvePyodideIndexUrl(curBase);
+            push(`[pyodide] indexURL=${indexUrl} (usePyodideQasm=${stateRef.current.usePyodideQasm})`);
+            break;
+          }
           case "bridges": {
-            const url = baseUrl ? `${baseUrl}/api/bridges/status` : "/api/bridges/status";
+            const url = curBase ? `${curBase}/api/bridges/status` : "/api/bridges/status";
             try {
               const res = await fetch(url);
               if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -393,7 +604,7 @@
           }
           case "cast": {
             if (!arg) { push("Fehler: URL angeben."); break; }
-            const url = baseUrl ? `${baseUrl}/api/cast` : "/api/cast";
+            const url = curBase ? `${curBase}/api/cast` : "/api/cast";
             try {
               const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url: arg }) });
               if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -405,7 +616,7 @@
           }
           case "remote": {
             if (!arg) { push("Fehler: Kommando angeben."); break; }
-            const url = baseUrl ? `${baseUrl}/api/metakernel/execute` : "/api/metakernel/execute";
+            const url = curBase ? `${curBase}/api/metakernel/execute` : "/api/metakernel/execute";
             try {
               const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: arg, kernel: "shell" }) });
               const txt = await res.text();
@@ -422,7 +633,7 @@
       }
 
       async function copyLogs() {
-        const txt = state.logs.map((l) => `[${l.ts}] [${l.level}] ${l.message}`).join("\n");
+        const txt = stateRef.current.logs.map((l) => `[${l.ts}] [${l.level}] ${l.message}`).join("\n");
         try {
           if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(txt);
           notify("Log kopiert");
@@ -440,10 +651,18 @@
                 <h1 class="marine-glow-text text-lg font-bold">v1rtu4lyz1um.com · ReactPy HTML5</h1>
                 <span class="rounded-full border border-[#3c2d54] bg-[#130e1c] px-2.5 py-0.5 text-[11px] text-[#7dd3fc]">${state.executionCounter} Ausführungen</span>
               </div>
-              <div class="rounded-xl border border-[#3c2d54] bg-[#130e1c] px-3 py-1.5 text-xs text-[#67e8f9]">${statusLabel}</div>
+              <div class="flex items-center gap-2">
+                <button type="button" onClick=${pingStatus} class="rounded-xl border border-[#38bdf8]/60 bg-[#130e1c] px-2.5 py-1.5 text-xs text-[#7dd3fc] hover:border-[#67e8f9]">Ping /api/status</button>
+                <div class="rounded-xl border border-[#3c2d54] bg-[#130e1c] px-3 py-1.5 text-xs text-[#67e8f9]">${statusLabel}</div>
+              </div>
             </div>
             <div class="flex flex-wrap items-center gap-2 border-t border-[#3c2d54]/80 pt-3 text-xs">
+              <input type="text" value=${state.docId} onChange=${(e) => setState((p) => ({ ...p, docId: e.target.value }))} placeholder="doc_id" class="w-44 rounded-xl border border-[#3c2d54] bg-[#130e1c] px-3 py-1.5 text-[#67e8f9]" />
               <input type="url" value=${state.backendBaseUrl} onChange=${(e) => setState((p) => ({ ...p, backendBaseUrl: e.target.value }))} class="flex-1 min-w-[220px] rounded-xl border border-[#3c2d54] bg-[#130e1c] px-3 py-1.5 text-[#e0f2fe]" />
+              <label class="inline-flex items-center gap-1.5 rounded-xl border border-[#3c2d54] bg-[#130e1c] px-2.5 py-1.5 text-[#9ec5e5]">
+                <input type="checkbox" checked=${state.usePyodideQasm} onChange=${(e) => setState((p) => ({ ...p, usePyodideQasm: e.target.checked }))} />
+                Pyodide QASM
+              </label>
               <label class="inline-flex items-center gap-1.5 rounded-xl border border-[#3c2d54] bg-[#130e1c] px-2.5 py-1.5 text-[#9ec5e5]">
                 <input type="checkbox" checked=${state.forceLocalFallback} onChange=${(e) => setState((p) => ({ ...p, forceLocalFallback: e.target.checked }))} />
                 Lokaler Simulator
@@ -455,6 +674,7 @@
             <div class="flex flex-wrap gap-1.5">
               <button type="button" onClick=${() => addCell("code")} class="rounded-xl bg-[#38bdf8] px-3 py-1.5 text-xs font-bold text-[#0c192c]">+ Code</button>
               <button type="button" onClick=${() => addCell("markdown")} class="rounded-xl border border-[#38bdf8]/60 bg-[#130e1c] px-3 py-1.5 text-xs text-[#67e8f9]">+ Markdown</button>
+              <button type="button" onClick=${() => addCell("code", MAGIC_TEMPLATES.qasm.source, "qasm-wasm")} class="rounded-xl border border-[#3c2d54] bg-[#130e1c] px-3 py-1.5 text-xs text-[#7dd3fc]">+ %%qasm</button>
               <button type="button" onClick=${() => addCell("code", MAGIC_TEMPLATES.pyboy.source, "metakernel")} class="rounded-xl border border-[#3c2d54] bg-[#130e1c] px-3 py-1.5 text-xs text-[#7dd3fc]">+ %pyboy</button>
               <button type="button" onClick=${() => addCell("code", MAGIC_TEMPLATES.ipv8.source, "metakernel")} class="rounded-xl border border-[#3c2d54] bg-[#130e1c] px-3 py-1.5 text-xs text-[#7dd3fc]">+ %ipv8</button>
             </div>
@@ -462,6 +682,7 @@
               <select value=${state.defaultKernel} onChange=${(e) => setState((p) => ({ ...p, defaultKernel: e.target.value }))} class="rounded-xl border border-[#3c2d54] bg-[#130e1c] px-2.5 py-1.5 text-xs text-[#67e8f9]">
                 ${SUPPORTED_KERNELS.map((k) => html`<option key=${k} value=${k}>${k}</option>`)}
               </select>
+              <button type="button" onClick=${syncDom2Orm} class="rounded-xl border border-[#67e8f9]/70 bg-[#130e1c] px-2.5 py-1.5 text-xs text-[#67e8f9]">Sync DOM2ORM</button>
               <button type="button" onClick=${exportIpynb} class="rounded-xl border border-[#3c2d54] bg-[#130e1c] px-2.5 py-1.5 text-xs text-[#7dd3fc]">Export .ipynb</button>
               <button type="button" onClick=${() => importRef.current?.click()} class="rounded-xl border border-[#3c2d54] bg-[#130e1c] px-2.5 py-1.5 text-xs text-[#7dd3fc]">Import</button>
               <input ref=${importRef} type="file" accept=".ipynb,.json" class="hidden" onChange=${(e) => { const f = e.target.files?.[0]; if (f) importIpynb(f); e.target.value = ""; }} />
@@ -569,7 +790,7 @@
                     else { setHistIdx(next); setShellInput(shellHistory[next]); }
                   }
                 }}
-                placeholder="help, cells, dom2cmake, bridges, cast <url>, remote <cmd>"
+                placeholder="help, status, cells, dom2cmake, pyodide, bridges, cast <url>, remote <cmd>"
                 class="w-full bg-transparent text-xs text-[#e0f2fe] focus:outline-none"
               />
             </form>
