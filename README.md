@@ -1,9 +1,8 @@
-Hier ist die bereinigte und an euren aktuellen Stand angepasste **`README.md`** (ohne die kaputten harten Zeilenumbrüche, ergänzt um **Pyodide-WASM / `%%qasm`**, **`PyBoyBase`**, **`f2c`/`xbuildenv`/`pywasmcross`**, **Lizenz-Trennung MIT vs. MPL-2.0** und die neuen **API-Endpunkte**):
+## v1rtu4lyz1um.com — Open Emulator & MetaKernel 2.0 Studio
 
-```markdown
-# v1rtu4lyz1um.com — Open Emulator & MetaKernel 2.0 Studio
-
-**v1rtu4lyz1um.com** is an open emulator, build-bridge, and experimental runtime workspace built around **Google Colab** (`CPython` and `PyPy3` / `ipypy3`) and a browser-based **ReactPy HTML5 Studio** (`MetaKernel 2.0`). It pairs a C-backed `EmulatorBase` (`cffi` with `lcc` and `cc`/`gcc` fallback) with thread-safe `PyBoyBase` emulation, **Pyodide WASM** (`%%qasm`, `micropip`), `DOM2ORM` / `JSONPath` state inspection, `NotebookDom` synchronization, and web/gateway bridges (`Flask`, `Socketify`, `Cheroot`).
+**v1rtu4lyz1um.com** is an open emulator, build-bridge, and experimental runtime workspace built around **Google Colab** (`CPython` and `PyPy3` / `ipypy3`) and
+a browser-based **ReactPy HTML5 Studio** (`MetaKernel 2.0`). It pairs a C-backed `EmulatorBase` (`cffi` with `lcc` and `cc`/`gcc` fallback)
+with thread-safe `PyBoyBase` emulation, **Pyodide WASM** (`%%qasm`, `micropip`), `DOM2ORM` / `JSONPath` state inspection, `NotebookDom` synchronization, and web/gateway bridges (`Flask`, `Socketify`, `Cheroot`).
 
 ## Core Architecture
 
