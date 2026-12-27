@@ -1,165 +1,114 @@
 from __future__ import annotations
 
-import json
+import hashlib
 from pathlib import Path
 from typing import Any
 
-try:
-    import nbformat
-    from nbconvert import HTMLExporter, MarkdownExporter, PythonExporter
-except ImportError:
-    nbformat = None  # type: ignore[assignment]
-    HTMLExporter = None  # type: ignore[assignment]
-    MarkdownExporter = None  # type: ignore[assignment]
-    PythonExporter = None  # type: ignore[assignment]
+from flask import Blueprint, jsonify, request
+
+notebook_bp = Blueprint("notebook_dom", __name__, url_prefix="/api/notebooks")
 
 
-class _FallbackCell:
-    def __init__(self, cell_type: str, source: str, metadata: dict[str, Any] | None = None) -> None:
-        self.cell_type = cell_type
-        self.source = source
-        self.metadata = metadata or {}
+def notebook_sha256(nb_dom: Any) -> str:
+    raw = nb_dom.exporters["json"](nb_dom.nb).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()
 
 
-class _FallbackNotebook:
-    def __init__(self, title: str = "notebook") -> None:
-        self.title = title
-        self.cells: list[_FallbackCell] = []
-        self.metadata: dict[str, Any] = {}
+def update_cell(
+    nb_dom: Any,
+    idx: int,
+    *,
+    source: str | None = None,
+    cell_type: str | None = None,
+    metadata: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    cells = nb_dom.nb.cells
+    if idx < 0 or idx >= len(cells):
+        return {"ok": False, "error": "cell_index_out_of_range", "index": idx}
+
+    cell = cells[idx]
+    if source is not None:
+        cell.source = source
+    if cell_type is not None and hasattr(cell, "cell_type"):
+        cell.cell_type = cell_type
+    if metadata is not None:
+        merged = dict(getattr(cell, "metadata", {}) or {})
+        merged.update(metadata)
+        cell.metadata = merged
+
+    return {
+        "ok": True,
+        "dom_id": nb_dom.dom_id,
+        "index": idx,
+        "sha256": notebook_sha256(nb_dom),
+    }
 
 
-class NotebookDom:
-    def __init__(self, dom_id: str, nb: Any = None, nb_path: Path | None = None) -> None:
-        self.dom_id = dom_id
-        self.nb_path = nb_path
-        if nb is not None:
-            self.nb = nb
-        elif nbformat is not None and nb_path is not None and nb_path.exists():
-            self.nb = nbformat.read(str(nb_path), as_version=4)
-        elif nbformat is not None:
-            self.nb = nbformat.v4.new_notebook()
-        else:
-            self.nb = _FallbackNotebook(title=dom_id)
+def create_notebook_blueprint(registry: Any, on_sync: Any = None) -> Blueprint:
+    @notebook_bp.route("", methods=["GET", "POST"])
+    def notebooks_collection():
+        if request.method == "GET":
+            return jsonify({"notebooks": registry.list_ids()})
 
-        self.exporters: dict[str, Any] = {
-            "json": lambda n: json.dumps(
-                {
-                    "dom_id": self.dom_id,
-                    "cells": [
-                        {
-                            "index": i,
-                            "cell_type": getattr(c, "cell_type", "code"),
-                            "source": getattr(c, "source", ""),
-                            "metadata": dict(getattr(c, "metadata", {}) or {}),
-                        }
-                        for i, c in enumerate(n.cells)
-                    ],
-                },
-                indent=2,
-                ensure_ascii=False,
-            ),
-            "md": lambda n: "\n\n".join(
-                f"```python\n{getattr(c, 'source', '')}\n```"
-                if getattr(c, "cell_type", "code") == "code"
-                else str(getattr(c, "source", ""))
-                for c in n.cells
-            ),
-            "html": lambda n: "<pre>"
-            + "\n---\n".join(str(getattr(c, "source", "")) for c in n.cells)
-            + "</pre>",
-        }
-        if nbformat is not None and HTMLExporter is not None:
-            self.exporters["nbconvert_html"] = lambda n: HTMLExporter().from_notebook_node(n)[0]
-        if nbformat is not None and MarkdownExporter is not None:
-            self.exporters["nbconvert_md"] = lambda n: MarkdownExporter().from_notebook_node(n)[0]
-        if nbformat is not None and PythonExporter is not None:
-            self.exporters["nbconvert_py"] = lambda n: PythonExporter().from_notebook_node(n)[0]
+        payload = request.get_json(silent=True) or {}
+        dom_id = str(payload.get("dom_id", "")).strip()
+        if not dom_id:
+            return jsonify({"ok": False, "error": "missing_dom_id"}), 400
 
-    def add_code_cell(self, source: str, metadata: dict[str, Any] | None = None) -> int:
-        cell = (
-            nbformat.v4.new_code_cell(source=source, metadata=metadata or {})
-            if nbformat is not None
-            else _FallbackCell("code", source, metadata=metadata)
-        )
-        self.nb.cells.append(cell)
-        return len(self.nb.cells) - 1
+        nb_path = Path(payload["nb_path"]) if payload.get("nb_path") else None
+        nb_dom = registry.get_or_create(dom_id, nb_path=nb_path)
 
-    def add_markdown_cell(self, source: str, metadata: dict[str, Any] | None = None) -> int:
-        cell = (
-            nbformat.v4.new_markdown_cell(source=source, metadata=metadata or {})
-            if nbformat is not None
-            else _FallbackCell("markdown", source, metadata=metadata)
-        )
-        self.nb.cells.append(cell)
-        return len(self.nb.cells) - 1
-
-    def to_tree(self) -> dict[str, Any]:
-        return {
-            "id": self.dom_id,
-            "tag": "notebook",
-            "text": self.nb_path.name if self.nb_path else self.dom_id,
-            "attrs": {"cells_count": len(self.nb.cells)},
-            "children": [
-                {
-                    "id": f"{self.dom_id}_cell_{i}",
-                    "tag": getattr(c, "cell_type", "code"),
-                    "text": getattr(c, "source", ""),
-                    "attrs": {"index": i, "metadata": dict(getattr(c, "metadata", {}) or {})},
-                }
-                for i, c in enumerate(self.nb.cells)
-            ],
-        }
-
-    def query_jsonpath(self, path_expr: str = "$", default: Any = None) -> Any:
-        payload = {
-            "dom_id": self.dom_id,
-            "cells": [
-                {
-                    "index": i,
-                    "cell_type": getattr(c, "cell_type", "code"),
-                    "source": getattr(c, "source", ""),
-                    "metadata": dict(getattr(c, "metadata", {}) or {}),
-                }
-                for i, c in enumerate(self.nb.cells)
-            ],
-        }
-        expr = (path_expr or "$").strip()
-        if expr == "$":
-            return payload
-
-        clean = expr[2:] if expr.startswith("$.") else expr.lstrip("$")
-        curr: Any = payload
-        for part in clean.split("."):
-            if not part:
-                continue
-            if part == "*":
-                if isinstance(curr, dict):
-                    curr = list(curr.values())
-                elif isinstance(curr, list):
-                    curr = list(curr)
-                else:
-                    return default
-            elif isinstance(curr, dict) and part in curr:
-                curr = curr[part]
-            elif isinstance(curr, list) and part.isdigit():
-                idx = int(part)
-                if 0 <= idx < len(curr):
-                    curr = curr[idx]
-                else:
-                    return default
+        cell_type = payload.get("cell_type", "code")
+        source = payload.get("source")
+        metadata = payload.get("metadata") or {}
+        idx = None
+        if source is not None:
+            if cell_type == "markdown":
+                idx = nb_dom.add_markdown_cell(source, metadata=metadata)
             else:
-                return default
-        return curr
+                idx = nb_dom.add_code_cell(source, metadata=metadata)
 
+        digest = notebook_sha256(nb_dom)
+        if callable(on_sync):
+            on_sync(nb_dom, digest)
+        return jsonify({"ok": True, "dom_id": dom_id, "cell_index": idx, "sha256": digest}), 201
 
-class NotebookRegistry:
-    def __init__(self) -> None:
-        self._items: dict[str, NotebookDom] = {}
+    @notebook_bp.route("/<dom_id>/cells/<int:idx>", methods=["PATCH", "PUT"])
+    def notebook_cell_update(dom_id: str, idx: int):
+        if dom_id not in registry.list_ids():
+            return jsonify({"ok": False, "error": "unknown_notebook", "dom_id": dom_id}), 404
 
-    def get_or_create(self, dom_id: str, nb_path: Path | None = None) -> NotebookDom:
-        if dom_id not in self._items:
-            self._items[dom_id] = NotebookDom(dom_id=dom_id, nb_path=nb_path)
-        return self._items[dom_id]
+        payload = request.get_json(silent=True) or {}
+        nb_dom = registry.get_or_create(dom_id)
+        res = update_cell(
+            nb_dom,
+            idx,
+            source=payload.get("source"),
+            cell_type=payload.get("cell_type"),
+            metadata=payload.get("metadata"),
+        )
+        if not res.get("ok"):
+            return jsonify(res), 400
 
-    def list_ids(self) -> list[str]:
-        return sorted(self._items.keys())
+        if callable(on_sync):
+            on_sync(nb_dom, res["sha256"])
+        return jsonify(res)
+
+    @notebook_bp.route("/<dom_id>/tree", methods=["GET"])
+    def notebook_tree(dom_id: str):
+        if dom_id not in registry.list_ids():
+            return jsonify({"ok": False, "error": "unknown_notebook", "dom_id": dom_id}), 404
+        nb_dom = registry.get_or_create(dom_id)
+        return jsonify({"ok": True, "tree": nb_dom.to_tree(), "sha256": notebook_sha256(nb_dom)})
+
+    @notebook_bp.route("/<dom_id>/export/<fmt>", methods=["GET"])
+    def notebook_export(dom_id: str, fmt: str):
+        if dom_id not in registry.list_ids():
+            return jsonify({"ok": False, "error": "unknown_notebook", "dom_id": dom_id}), 404
+        nb_dom = registry.get_or_create(dom_id)
+        exporter = nb_dom.exporters.get(fmt)
+        if exporter is None:
+            return jsonify({"ok": False, "error": "unsupported_format", "formats": sorted(nb_dom.exporters)}), 400
+        return exporter(nb_dom.nb), 200, {"Content-Type": "text/plain; charset=utf-8"}
+
+    return notebook_bp
