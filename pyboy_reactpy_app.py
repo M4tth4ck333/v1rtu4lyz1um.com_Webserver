@@ -1,224 +1,126 @@
 from __future__ import annotations
 
-import asyncio
 import base64
+import hashlib
 import io
-import os
+import threading
+import xml.sax.saxutils as saxutils
 from pathlib import Path
 from typing import Any
 
-from pyboy import PyBoy
-from pyboy.utils import WindowEvent
-from reactpy import component, html, run, use_effect, use_state
+try:
+    from pyboy import PyBoy
+    from pyboy.utils import WindowEvent
+except Exception:  # Fallback für Tests/Sandboxes ohne PyBoy
+    PyBoy = None  # type: ignore[assignment]
+    WindowEvent = None  # type: ignore[assignment]
 
-ROM_PATH = os.environ.get("PYBOY_ROM_PATH", "game.gb")
 
+class PyBoyBase:
+    """Thread-sichere Basis für Headless-PyBoy-Ticks, Inputs und DOM/JSONPath-Snapshots."""
 
-class PyBoySession:
-    """Kapselt eine Headless-PyBoy-Instanz für Ticks, Inputs und Frame-Export."""
+    BUTTON_MAP: dict[str, tuple[str, str]] = {
+        "up": ("PRESS_ARROW_UP", "RELEASE_ARROW_UP"),
+        "down": ("PRESS_ARROW_DOWN", "RELEASE_ARROW_DOWN"),
+        "left": ("PRESS_ARROW_LEFT", "RELEASE_ARROW_LEFT"),
+        "right": ("PRESS_ARROW_RIGHT", "RELEASE_ARROW_RIGHT"),
+        "a": ("PRESS_BUTTON_A", "RELEASE_BUTTON_A"),
+        "b": ("PRESS_BUTTON_B", "RELEASE_BUTTON_B"),
+        "start": ("PRESS_BUTTON_START", "RELEASE_BUTTON_START"),
+        "select": ("PRESS_BUTTON_SELECT", "RELEASE_BUTTON_SELECT"),
+    }
 
-    def __init__(self, rom_path: str) -> None:
-        self.rom_path = rom_path
+    def __init__(self, rom_path: str | Path, *, window: str = "null") -> None:
+        self.rom_path = str(rom_path)
+        self.window = window
         self.frame_count = 0
-        self.pyboy: PyBoy | None = None
-        if Path(rom_path).exists():
-            self.pyboy = PyBoy(rom_path, window="null")
+        self.last_button: str | None = None
+        self._lock = threading.RLock()
+        self.pyboy: Any = None
+        self.rom_sha256: str | None = None
+
+        path = Path(self.rom_path)
+        if path.exists() and path.is_file():
+            self.rom_sha256 = self._sha256(path)
+            if PyBoy is not None:
+                self.pyboy = PyBoy(self.rom_path, window=self.window)
+
+    @staticmethod
+    def _sha256(path: Path) -> str:
+        h = hashlib.sha256()
+        with path.open("rb") as fh:
+            for chunk in iter(lambda: fh.read(65536), b""):
+                h.update(chunk)
+        return h.hexdigest()
 
     @property
     def active(self) -> bool:
         return self.pyboy is not None
 
-    def tick(self, frames: int = 1) -> None:
-        if not self.pyboy:
-            return
-        for _ in range(max(1, frames)):
-            self.pyboy.tick()
-            self.frame_count += 1
+    def tick(self, frames: int = 1) -> int:
+        steps = max(1, int(frames))
+        with self._lock:
+            if self.pyboy is not None:
+                for _ in range(steps):
+                    self.pyboy.tick()
+                    self.frame_count += 1
+            else:
+                self.frame_count += steps
+            return self.frame_count
 
-    def press_button(self, button: str) -> None:
-        if not self.pyboy:
-            return
-        mapping = {
-            "up": (WindowEvent.PRESS_ARROW_UP, WindowEvent.RELEASE_ARROW_UP),
-            "down": (WindowEvent.PRESS_ARROW_DOWN, WindowEvent.RELEASE_ARROW_DOWN),
-            "left": (WindowEvent.PRESS_ARROW_LEFT, WindowEvent.RELEASE_ARROW_LEFT),
-            "right": (WindowEvent.PRESS_ARROW_RIGHT, WindowEvent.RELEASE_ARROW_RIGHT),
-            "a": (WindowEvent.PRESS_BUTTON_A, WindowEvent.RELEASE_BUTTON_A),
-            "b": (WindowEvent.PRESS_BUTTON_B, WindowEvent.RELEASE_BUTTON_B),
-            "start": (WindowEvent.PRESS_BUTTON_START, WindowEvent.RELEASE_BUTTON_START),
-            "select": (WindowEvent.PRESS_BUTTON_SELECT, WindowEvent.RELEASE_BUTTON_SELECT),
-        }
-        press_ev, release_ev = mapping[button]
-        self.pyboy.send_input(press_ev)
-        self.pyboy.tick()
-        self.pyboy.send_input(release_ev)
-        self.pyboy.tick()
-        self.frame_count += 2
+    def press_button(self, button: str) -> dict[str, Any]:
+        key = button.strip().lower()
+        if key not in self.BUTTON_MAP:
+            return {"ok": False, "error": "unknown_button", "button": button}
+
+        with self._lock:
+            self.last_button = key
+            if self.pyboy is not None and WindowEvent is not None:
+                press_name, release_name = self.BUTTON_MAP[key]
+                self.pyboy.send_input(getattr(WindowEvent, press_name))
+                self.pyboy.tick()
+                self.pyboy.send_input(getattr(WindowEvent, release_name))
+                self.pyboy.tick()
+                self.frame_count += 2
+            else:
+                self.frame_count += 2
+            return {"ok": True, "button": key, "frame_count": self.frame_count}
 
     def screen_data_uri(self) -> str:
-        """Liefert den aktuellen Game-Boy-Screen als PNG-Data-URI oder Platzhalter-SVG."""
-        if not self.pyboy:
-            svg = (
-                f"<svg xmlns='http://www.w3.org/2000/svg' width='320' height='288'>"
-                f"<rect width='100%' height='100%' fill='#161321'/>"
-                f"<text x='16' y='136' fill='#ff8fab' font-family='monospace' font-size='14'>"
-                f"Keine ROM gefunden: {self.rom_path}</text>"
-                f"<text x='16' y='162' fill='#bde0fe' font-family='monospace' font-size='12'>"
-                f"Setze PYBOY_ROM_PATH=/pfad/zu/rom.gb</text></svg>"
-            )
-            encoded_svg = base64.b64encode(svg.encode("utf-8")).decode("ascii")
-            return f"data:image/svg+xml;base64,{encoded_svg}"
+        with self._lock:
+            if self.pyboy is None:
+                rom_esc = saxutils.escape(self.rom_path)
+                svg = (
+                    "<svg xmlns='http://www.w3.org/2000/svg' width='320' height='288'>"
+                    "<rect width='100%' height='100%' fill='#161321'/>"
+                    f"<text x='16' y='136' fill='#ff8fab' font-family='monospace' font-size='14'>"
+                    f"Keine ROM gefunden: {rom_esc}</text>"
+                    "<text x='16' y='162' fill='#bde0fe' font-family='monospace' font-size='12'>"
+                    "Setze PYBOY_ROM_PATH=/pfad/zu/rom.gb</text></svg>"
+                )
+                encoded = base64.b64encode(svg.encode("utf-8")).decode("ascii")
+                return f"data:image/svg+xml;base64,{encoded}"
 
-        pil_img = self.pyboy.screen.image
-        buf = io.BytesIO()
-        pil_img.save(buf, format="PNG")
-        b64_png = base64.b64encode(buf.getvalue()).decode("ascii")
-        return f"data:image/png;base64,{b64_png}"
+            pil_img = self.pyboy.screen.image
+            buf = io.BytesIO()
+            pil_img.save(buf, format="PNG")
+            b64_png = base64.b64encode(buf.getvalue()).decode("ascii")
+            return f"data:image/png;base64,{b64_png}"
+
+    def to_jsonpath_doc(self) -> dict[str, Any]:
+        return {
+            "pyboy": {
+                "active": self.active,
+                "rom_path": self.rom_path,
+                "rom_sha256": self.rom_sha256,
+                "frame_count": self.frame_count,
+                "last_button": self.last_button,
+                "window": self.window,
+            }
+        }
 
     def close(self) -> None:
-        if self.pyboy is not None:
-            self.pyboy.stop(save=False)
-            self.pyboy = None
-
-
-SESSION = PyBoySession(ROM_PATH)
-
-
-@component
-def DPadAndButtons(on_action: Any) -> Any:
-    btn_style = {
-        "padding": "10px 14px",
-        "borderRadius": "10px",
-        "border": "1px solid #bde0fe",
-        "backgroundColor": "#221a30",
-        "color": "#fff0f5",
-        "fontFamily": "monospace",
-        "cursor": "pointer",
-    }
-    return html.div(
-        {"style": {"display": "grid", "gap": "12px", "marginTop": "12px"}},
-        html.div(
-            {"style": {"display": "flex", "gap": "8px", "justifyContent": "center"}},
-            html.button({"style": btn_style, "onClick": lambda _e: on_action("up")}, "↑"),
-            html.button({"style": btn_style, "onClick": lambda _e: on_action("down")}, "↓"),
-            html.button({"style": btn_style, "onClick": lambda _e: on_action("left")}, "←"),
-            html.button({"style": btn_style, "onClick": lambda _e: on_action("right")}, "→"),
-        ),
-        html.div(
-            {"style": {"display": "flex", "gap": "8px", "justifyContent": "center", "flexWrap": "wrap"}},
-            html.button({"style": btn_style, "onClick": lambda _e: on_action("b")}, "B"),
-            html.button({"style": btn_style, "onClick": lambda _e: on_action("a")}, "A"),
-            html.button({"style": btn_style, "onClick": lambda _e: on_action("select")}, "SELECT"),
-            html.button({"style": btn_style, "onClick": lambda _e: on_action("start")}, "START"),
-        ),
-    )
-
-
-@component
-def PyBoyFrontend() -> Any:
-    tick_counter, set_tick_counter = use_state(0)
-    running, set_running = use_state(SESSION.active)
-
-    def handle_step(n: int = 1) -> None:
-        SESSION.tick(n)
-        set_tick_counter(SESSION.frame_count)
-
-    def handle_button(btn: str) -> None:
-        SESSION.press_button(btn)
-        set_tick_counter(SESSION.frame_count)
-
-    async def _loop() -> None:
-        while running:
-            await asyncio.sleep(0.08)
-            SESSION.tick(4)
-            set_tick_counter(SESSION.frame_count)
-
-    use_effect(_loop, [running])
-
-    return html.main(
-        {
-            "style": {
-                "maxWidth": "520px",
-                "margin": "32px auto",
-                "padding": "20px",
-                "borderRadius": "18px",
-                "backgroundColor": "#181322",
-                "color": "#fff0f5",
-                "fontFamily": "monospace",
-            }
-        },
-        html.h2({"style": {"marginTop": 0, "color": "#ff8fab"}}, "PyBoy · ReactPy Frontend"),
-        html.div(
-            {"style": {"fontSize": "12px", "color": "#bde0fe", "marginBottom": "12px"}},
-            f"ROM: {ROM_PATH} | Frames: {tick_counter} | Engine: {'aktiv' if SESSION.active else 'Platzhalter'}",
-        ),
-        html.img(
-            {
-                "src": SESSION.screen_data_uri(),
-                "alt": "PyBoy Display",
-                "style": {
-                    "width": "100%",
-                    "maxHeight": "360px",
-                    "objectFit": "contain",
-                    "imageRendering": "pixelated",
-                    "borderRadius": "12px",
-                    "border": "2px solid #ff8fab",
-                    "backgroundColor": "#130e1c",
-                },
-            }
-        ),
-        html.div(
-            {"style": {"display": "flex", "gap": "8px", "justifyContent": "center", "marginTop": "12px"}},
-            html.button(
-                {
-                    "style": {
-                        "padding": "10px 16px",
-                        "borderRadius": "10px",
-                        "border": "none",
-                        "backgroundColor": "#ff8fab",
-                        "color": "#181322",
-                        "fontWeight": "bold",
-                        "cursor": "pointer",
-                    },
-                    "onClick": lambda _e: set_running(not running),
-                },
-                "Pause" if running else "Auto-Tick",
-            ),
-            html.button(
-                {
-                    "style": {
-                        "padding": "10px 14px",
-                        "borderRadius": "10px",
-                        "border": "1px solid #bde0fe",
-                        "backgroundColor": "#221a30",
-                        "color": "#fff0f5",
-                        "cursor": "pointer",
-                    },
-                    "onClick": lambda _e: handle_step(1),
-                },
-                "+1 Frame",
-            ),
-            html.button(
-                {
-                    "style": {
-                        "padding": "10px 14px",
-                        "borderRadius": "10px",
-                        "border": "1px solid #bde0fe",
-                        "backgroundColor": "#221a30",
-                        "color": "#fff0f5",
-                        "cursor": "pointer",
-                    },
-                    "onClick": lambda _e: handle_step(30),
-                },
-                "+30 Frames",
-            ),
-        ),
-        DPadAndButtons(handle_button),
-    )
-
-
-if __name__ == "__main__":
-    try:
-        run(PyBoyFrontend)
-    finally:
-        SESSION.close()
+        with self._lock:
+            if self.pyboy is not None:
+                self.pyboy.stop(save=False)
+                self.pyboy = None
